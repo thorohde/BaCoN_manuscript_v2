@@ -1,0 +1,6 @@
+name|type|data|command|depend|seed|path|time|size|bytes|format|repository|iteration|parent|children|seconds|warnings|error
+expression_file|stem|9d798f4028429e3d|8104a19ccea0185a|09897d5590d2211b|1223026631|D:/Promotion_databases/depmap/23Q2/23Q2_OmicsExpressionProteinCodingGenesTPMLogp1.csv|t19540.5924825446s|s441143067b|441143067|file|local|vector|||0||
+fitness_file|stem|920069c187d2d46a|3dee7e4d8c5ce548|09897d5590d2211b|-939468102|D:/Promotion_databases/depmap/23Q2/23Q2_CRISPRGeneEffect.csv|t19540.6320385425s|s379209076b|379209076|file|local|vector|||0||
+depmap_dir|object|7a00b48213c5af6d
+gene_expression_complete|stem|67620eccc8055148|af64a9d6352f928e|bda123208bbfb1b3|-901202112||t20796.5728741409s|s99508625b|99508625|rds|local|vector|||5.6||
+chronos_complete|stem|769ce5db669fd5d9|8e1f23275a4ad0bb|45f305b7916aef29|-1311744685||t20796.5729696062s|s148781356b|148781356|rds|local|vector|||3.92||
