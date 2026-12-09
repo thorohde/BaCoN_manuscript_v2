@@ -168,6 +168,32 @@ list(
   tar_target(gene_expression_complete, import_depmap(expression_file)),
   tar_target(chronos_complete, import_depmap(fitness_file, impute = TRUE)),
   tar_target(
+    methylation_complete,
+    import_methylation(methylation_file, cell_line_metadata, colnames(gene_expression_complete))
+  ),
+  tar_target(
+    rnai_complete,
+    import_rnai(rnai_file, cell_line_metadata, colnames(gene_expression_complete))
+  ),
+  tar_target(
+    rnai_expression_prediction,
+    {
+      prediction <- make_prediction(
+        expression_matrix(default_prediction), rnai_complete, match_fitness_genes = FALSE
+      )
+      summarize_prediction(prediction, 10000)
+    }
+  ),
+  tar_target(
+    methylation_prediction,
+    {
+      prediction <- make_prediction(
+        methylation_complete, fitness(default_prediction), match_fitness_genes = FALSE
+      )
+      summarize_prediction(prediction, 10000)
+    }
+  ),
+  tar_target(
     complete_lineage_regression,
     {
       cells <- intersect(rownames(gene_expression_complete), rownames(chronos_complete))

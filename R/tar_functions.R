@@ -6,6 +6,56 @@ matrix_stats <- \(matrix) list(
   sd = sd(matrix, na.rm = TRUE)
 )
 
+import_methylation <- \(file, cell_line_metadata, expression_genes) {
+  data <- data.table::fread(file)
+  cells <- intersect(names(data)[-(1:7)], cell_line_metadata$ccle_code)
+  data <- data[gene %in% expression_genes, c("gene", cells), with = FALSE]
+  data <- data.table::melt(data, id.vars = "gene", variable.name = "ccle_code",
+                           value.name = "methylation", variable.factor = FALSE)
+  data[, cell_line := cell_line_metadata$cell_line[match(ccle_code, cell_line_metadata$ccle_code)]]
+  data <- data[, .(methylation = mean(methylation, na.rm = TRUE)), by = .(cell_line, gene)]
+  data <- data.table::dcast(data, cell_line ~ gene, value.var = "methylation")
+  cells <- data$cell_line
+  data[, cell_line := NULL]
+  result <- as.matrix(data)
+  rownames(result) <- cells
+  result
+}
+
+import_rnai <- \(file, cell_line_metadata, expression_genes) {
+  data <- data.table::fread(file)
+  genes <- sub(" \\(.*$", "", data[[1]])
+  cells <- intersect(names(data)[-1], cell_line_metadata$ccle_code)
+  data <- as.matrix(data[genes %in% expression_genes, cells, with = FALSE])
+  rownames(data) <- genes[genes %in% expression_genes]
+  result <- t(data)
+  rownames(result) <- cell_line_metadata$cell_line[match(cells, cell_line_metadata$ccle_code)]
+  result
+}
+
+import_protein_expression <- \(file, sample_file, cell_line_metadata) {
+  data <- data.table::fread(file)
+  cells <- names(data)[49:426]
+  data <- data[Gene_Symbol != "", c("Gene_Symbol", cells), with = FALSE]
+  data <- data[, lapply(.SD, mean, na.rm = TRUE), by = Gene_Symbol, .SDcols = cells]
+  genes <- data$Gene_Symbol
+  data[, Gene_Symbol := NULL]
+  result <- t(as.matrix(data))
+  colnames(result) <- genes
+  result <- result[, colSums(!is.na(result)) > 200, drop = FALSE]
+
+  samples <- data.table::as.data.table(readxl::read_xlsx(sample_file, sheet = 2))
+  data.table::setnames(samples, make.names(names(samples)))
+  samples[Cell.Line == "CNI-H1568", Cell.Line := "NCI-H1568"]
+  codes <- sub("_TenPx.*$", "", rownames(result))
+  codes[!codes %in% samples$CCLE.Code] <- NA_character_
+  models <- cell_line_metadata$cell_line[match(codes, cell_line_metadata$ccle_code)]
+  keep <- !is.na(models) & !duplicated(models)
+  result <- result[keep, , drop = FALSE]
+  rownames(result) <- models[keep]
+  result
+}
+
 lineage_regression <- \(expression, fitness, cell_line_metadata,
                                  covariate = "lineage") {
   adjustment <- if (is.null(covariate)) NULL else cell_line_metadata[[covariate]][
