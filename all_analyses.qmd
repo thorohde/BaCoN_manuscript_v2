@@ -7,12 +7,11 @@ editor: source
 ---
 
 ```{r setup, echo=FALSE, include=FALSE, eval=TRUE}
-knitr::opts_chunk$set(echo = F, message = T)
+knitr::opts_chunk$set(echo = FALSE, message = TRUE)
 options(knitr.duplicate.label = "allow")
 
 # define the depmap version to use. Default is 23Q2, for some additional analyses,
 # datasets from 22Q4 and 24Q2 are used.
-.dm <- c("22Q4", "23Q2", "24Q2")[2]
 ```
 
 ```{r}
@@ -22,8 +21,6 @@ options(knitr.duplicate.label = "allow")
 
 library(data.table)
 library(readxl)
-
-#library(tidyverse); 
 
 library(magrittr)
 library(stringr)
@@ -52,12 +49,8 @@ library(igraph) # networks
 #library(TR.R.utils)
 #devtools::load_all("D:/Promotion_projects_github/TR.R.utils/")
 
-# load BaCoN package
-if (F) {devtools::install_github("billmannlab/BaCoN")}
-
-# load BaCoN library. The package is loaded locally here. 
-devtools::load_all("D:/Promotion_projects_github/BaCoN_package/")
-#library(BaCoN)
+devtools::load_all("../CRISPRBaCoN")
+devtools::load_all("../BaconData")
 
 ## ---- R_functions/0_functions.R ----
 .f <- "0_functions.R"
@@ -121,14 +114,14 @@ collect_predictions <- \(matrix,
   
   if (posneg == "positive") {
     th <- sort(matrix[matrix > 0], 
-               decreasing = c("extreme" = T, "moderate" = F)[[set]])[pairs]
-    i <- which(matrix >= th); i_arr_ind <- which(matrix >= th, arr.ind = T)
+               decreasing = c("extreme" = TRUE, "moderate" = FALSE)[[set]])[pairs]
+    i <- which(matrix >= th); i_arr_ind <- which(matrix >= th, arr.ind = TRUE)
   }
   
   if (posneg == "negative") {
     th <- sort(matrix[matrix < 0], 
-               decreasing = c("extreme" = F, "moderate" = T)[[set]])[pairs]
-    i <- which(matrix <= th); i_arr_ind <- which(matrix <= th, arr.ind = T)
+               decreasing = c("extreme" = FALSE, "moderate" = TRUE)[[set]])[pairs]
+    i <- which(matrix <= th); i_arr_ind <- which(matrix <= th, arr.ind = TRUE)
   }
   
   
@@ -144,7 +137,7 @@ collect_predictions <- \(matrix,
   
   x <- x[, !c("row", "col")]
   
-  .dec <- c("positive" = T, "negative" = F)[[posneg]]
+  .dec <- c("positive" = TRUE, "negative" = FALSE)[[posneg]]
   
   if (!reference_given) {
     x <- x[order(score, decreasing = .dec)]
@@ -165,10 +158,7 @@ evaluation_routine <- \(matrices, instructions, out_dir = result_dir) {
   }
   
   
-  for (.d in file.path(out_dir, c("predictions", 
-                                  "matrix_stats", 
-                                  #"spearman", 
-                                  "sample_scores"))) {mkdir(.d)}
+  results <- list()
   for (id in names(instructions)) {
     message(id)
     
@@ -177,10 +167,11 @@ evaluation_routine <- \(matrices, instructions, out_dir = result_dir) {
     n_pairs <- ifelse("pairs" %in% names(instr), instr$pairs, 5000)
     
     ref_given <- "ref" %in% names(instr)
+    results[[id]] <- list()
     
     if (!ref_given) {
-      collect_predictions(matrix = matrices[[instr$mat]], pairs = n_pairs) %>% 
-        cacheR(str_c(id, "_predictions"), file.path(out_dir, "predictions"))
+      # Former cache: file.path(out_dir, "predictions", paste0(id, "_predictions.rds"))
+      results[[id]]$predictions <- collect_predictions(matrix = matrices[[instr$mat]], pairs = n_pairs)
       
 #      if (any(c("spearman") %in% instr$add)) {
 #        warning("Instructions require reference matrix, but none is provided.")
@@ -189,12 +180,13 @@ evaluation_routine <- \(matrices, instructions, out_dir = result_dir) {
     
     #if ("matrix_stats" %in% instr$add) {
     message("Collecting matrix stats...")
-    {.stats <- list(
+    # Former cache: file.path(out_dir, "matrix_stats", paste0(id, "_matrix_stats.rds"))
+    .stats <- list(
       nrow = nrow(matrices[[instr$mat]]), 
       ncol = ncol(matrices[[instr$mat]]), 
       matrix_na_perc = na_perc(matrices[[instr$mat]]), 
-      matrix_mean = mean(matrices[[instr$mat]], na.rm = T), 
-      matrix_sd = sd(matrices[[instr$mat]], na.rm = T))
+      matrix_mean = mean(matrices[[instr$mat]], na.rm = TRUE), 
+      matrix_sd = sd(matrices[[instr$mat]], na.rm = TRUE))
       
       if (ref_given) {
         .stats <- c(.stats, 
@@ -202,16 +194,15 @@ evaluation_routine <- \(matrices, instructions, out_dir = result_dir) {
                       ref_nrow = nrow(matrices[[instr$ref]]), 
                       ref_ncol = ncol(matrices[[instr$ref]]), 
                       ref_na_perc = na_perc(matrices[[instr$ref]]), 
-                      ref_mean = mean(matrices[[instr$ref]], na.rm = T), 
-                      ref_sd = sd(matrices[[instr$ref]], na.rm = T)))}
-      .stats} %>% 
-      cacheR(str_c(id, "_matrix_stats"), file.path(out_dir, "matrix_stats"))
+                      ref_mean = mean(matrices[[instr$ref]], na.rm = TRUE), 
+                      ref_sd = sd(matrices[[instr$ref]], na.rm = TRUE)))}
+    results[[id]]$matrix_stats <- .stats
 
     if (ref_given) {
-      collect_predictions(matrix = matrices[[instr$mat]], 
+      # Former cache: file.path(out_dir, "predictions", paste0(id, "_predictions.rds"))
+      results[[id]]$predictions <- collect_predictions(matrix = matrices[[instr$mat]], 
                           reference_matrix = matrices[[instr$ref]], 
-                          pairs = n_pairs) %>% 
-        cacheR(str_c(id, "_predictions"), file.path(out_dir, "predictions"))
+                          pairs = n_pairs)
     }
     
     if ("sample_scores" %in% instr$add) {
@@ -222,9 +213,11 @@ evaluation_routine <- \(matrices, instructions, out_dir = result_dir) {
       if (ref_given) {
         .scores$reference <- matrices[[instr$ref]][ss]
       }
-      .scores  %>% 
-        cacheR(str_c(id, "_sample_scores"), file.path(out_dir, "sample_scores"))
-    }}}
+      # Former cache: file.path(out_dir, "sample_scores", paste0(id, "_sample_scores.rds"))
+      results[[id]]$sample_scores <- .scores
+    }}
+  return(results)
+}
 
 ## ---- R_functions/build_ensembl_paralog_cache.R ----
 .f <- "build_ensembl_paralog_cache.R"
@@ -240,86 +233,29 @@ build_ensembl_paralog_cache <- \(
                             "subtype", 
                             "orthology_type")))) {
   
-  if (!dir.exists(path)) {dir.create(path)}
-  
-  all_files <- paste0("ensembl_info_", ensembl_infos)
-  
-  complete <- sapply(all_files, \(.) file.exists(file.path(path, str_c(., ".rds"))))
-  
-  print(paste0(sum(complete, na.rm = T), " / ", length(all_files)))
-  
   # each information type is queued independently, but together with 
   # "ensembl_gene_id" and "hspapens_paralog_ensembl_gene". This allows 
   # to clearly connect all collected information types to the respective pairs
   
-  job::job({
-    ensembl <- biomaRt::useEnsembl(biomart = "ENSEMBL_MART_ENSEMBL", 
-                                   dataset = "hsapiens_gene_ensembl", 
-                                   host = "https://www.ensembl.org")
-    
-    for (.info in sample(ensembl_infos)) {
-      message(str_c(.info, "..."))
-      d <- biomaRt::getBM(
-        useCache = F, 
-        attributes = c("ensembl_gene_id", 
-                       "hsapiens_paralog_ensembl_gene", .info), 
-        filters = c("with_hsapiens_paralog", 
-                    "transcript_biotype"), 
-        values = list(T, "protein_coding"), 
-        mart = ensembl) %>% 
-        cacheR(str_c("ensembl_info_", .info), path)}}, 
-    packages = c("biomaRt", "stringr"), 
-    import = c(cacheR, ensembl_infos, path), 
-    title = str_c("Biomart call"))
+  ensembl <- biomaRt::useEnsembl(biomart = "ENSEMBL_MART_ENSEMBL", 
+                                 dataset = "hsapiens_gene_ensembl", 
+                                 host = "https://www.ensembl.org")
+  infos <- sample(ensembl_infos)
+  results <- lapply(infos, \(.info) {
+    message(str_c(.info, "..."))
+    # Former cache: file.path(path, str_c("ensembl_info_", .info, ".rds"))
+    biomaRt::getBM(
+      useCache = FALSE, 
+      attributes = c("ensembl_gene_id", 
+                     "hsapiens_paralog_ensembl_gene", .info), 
+      filters = c("with_hsapiens_paralog", 
+                  "transcript_biotype"), 
+      values = list(TRUE, "protein_coding"), 
+      mart = ensembl)
+  })
+  return(setNames(results, infos))
 }
 
-
-
-
-#build_ensembl_paralog_cache_chromosome_wise <- \(
-#  path, 
-#  ensembl_infos = c("external_gene_name", 
-#                    str_c("hsapiens_paralog_", 
-#                          c("associated_gene_name", 
-#                            "perc_id_r1", 
-#                            "perc_id", 
-#                            "subtype", 
-#                            "orthology_type")))) {
-#  
-#  if (!dir.exists(path)) {dir.create(path)}
-#  
-#  all_files <- apply(expand.grid("ensembl_info", ensembl_infos, "chr", chromosomes), 
-#                     1, paste, collapse = "_")
-#  
-#  complete <- sapply(all_files, \(.) file.exists(fp(path, str_c(., ".rds"))))
-#  
-#  print(paste0(sum(complete, na.rm = T), " / ", length(all_files)))
-#  
-#  ensembl <- biomaRt::useEnsembl(biomart = "ENSEMBL_MART_ENSEMBL", 
-#                                 dataset = "hsapiens_gene_ensembl", 
-#                                 host = "https://www.ensembl.org")
-#  
-#  # each information type is queued independently, but together with 
-#  # "ensembl_gene_id" and "hspaoens_paralog_ensembl_gene". This allows 
-#  # to clearly connect all collected information types to the respective pairs
-#  job::job({
-#    for (.info in sample(ensembl_infos)) {
-#      
-#      for (chr in sample(chromosomes)) {
-#        message(str_c(.info, ", chromosome ", chr, "..."))
-#        d <- biomaRt::getBM(
-#          useCache = F, 
-#          attributes = c("ensembl_gene_id", 
-#                         "hsapiens_paralog_ensembl_gene", .info), 
-#          filters = c("with_hsapiens_paralog", 
-#                      "transcript_biotype", "chromosome_name"), 
-#          values = list(T, "protein_coding", chr), 
-#          mart = ensembl) %>% 
-#          cacheR(str_c("ensembl_info_", .info, "_chr_", chr), path)}}}, 
-#    packages = c("biomaRt", "stringr"), 
-#    import = c(cacheR, ensembl_infos, chromosomes, ensembl, path), 
-#    title = str_c("Biomart call"))
-#}
 
 ## ---- R_functions/cacheR.R ----
 .f <- "cacheR.R"
@@ -330,11 +266,11 @@ build_ensembl_paralog_cache <- \(
 cacheR <- \(.,
             fname,
             dir = file.path(getwd(), "cache"),
-            import = T,
-            verbose = F) {
+            import = TRUE,
+            verbose = FALSE) {
 
   if (!base::dir.exists(dir)) {
-    base::dir.create(dir, recursive = T, showWarnings = F)
+    base::dir.create(dir, recursive = TRUE, showWarnings = FALSE)
   }
 
   f <- base::file.path(dir, base::paste0(fname, ".rds"))
@@ -376,7 +312,7 @@ collect_predictions <- \(matrix,
                          ref.name = "reference",
                          .which = "positive",
                          pairs,
-                         verbose = F) {
+                         verbose = FALSE) {
 
   if (verbose) {
     message(stringr::str_c("Predicting", pairs, "pairs based on", .which, "scores...", sep = " "))
@@ -384,13 +320,13 @@ collect_predictions <- \(matrix,
     }
 
   if (.which == "positive") {
-    th <- sort(matrix[matrix > 0], decreasing = T)[pairs]
-    i <- which(matrix >= th); i_arr_ind <- which(matrix >= th, arr.ind = T)
+    th <- sort(matrix[matrix > 0], decreasing = TRUE)[pairs]
+    i <- which(matrix >= th); i_arr_ind <- which(matrix >= th, arr.ind = TRUE)
   }
 
   if (.which == "negative") {
-    th <- sort(matrix[matrix < 0], decreasing = T)[pairs]
-    i <- which(matrix <= th); i_arr_ind <- which(matrix <= th, arr.ind = T)
+    th <- sort(matrix[matrix < 0], decreasing = TRUE)[pairs]
+    i <- which(matrix <= th); i_arr_ind <- which(matrix <= th, arr.ind = TRUE)
   }
 
   x <- data.table(i_arr_ind, score = matrix[i])
@@ -400,8 +336,8 @@ collect_predictions <- \(matrix,
 
   x[, `:=`(rank = .I, sorted_pair = mapply(sort_gene_pairs, rowname, colname))]
 
-  if (is.null(reference_matrix)) {x <- x[order(score, decreasing = c("positive" = T, "negative" = F)[[.which]])]}
-  if (!is.null(reference_matrix)) {x <- x[order(score, reference, decreasing = c("positive" = T, "negative" = F)[[.which]])]}
+  if (is.null(reference_matrix)) {x <- x[order(score, decreasing = c("positive" = TRUE, "negative" = FALSE)[[.which]])]}
+  if (!is.null(reference_matrix)) {x <- x[order(score, reference, decreasing = c("positive" = TRUE, "negative" = FALSE)[[.which]])]}
 
   data.table::setnames(x, old = c("rowname", "colname", "score"), new = c(row.name, col.name, value.name))
   if (!is.null(reference_matrix)) {data.table::setnames(x, old = "reference", new = ref.name)}
@@ -495,11 +431,11 @@ get_density <- \(x, y, ...) {
 
 get_ensembl_paralogs <- \(path, 
                           min_identity = NA, 
-                          include_ensembl_families = F, 
-                          only_pairs = T) {
+                          include_ensembl_families = FALSE, 
+                          only_pairs = TRUE) {
   
-  ensembl_paralogs <- sapply(list.files(path, full.names = T), 
-                             \(.) {x <- readRDS(.); setDT(x)}, simplify = F) %>% 
+  ensembl_paralogs <- sapply(list.files(path, full.names = TRUE), 
+                             \(.) {x <- readRDS(.); setDT(x)}, simplify = FALSE) %>% 
     Reduce(\(x1, x2) {merge(x1, x2, by = c("ensembl_gene_id", "hsapiens_paralog_ensembl_gene"))}, .)
   
   setnames(ensembl_paralogs, \(.) gsub("hsapiens_|paralog_", "", .))
@@ -516,8 +452,8 @@ get_ensembl_paralogs <- \(path,
   
   
   ensembl_paralogs <- ensembl_paralogs[
-    , .(ident_min = min(identity, na.rm = T), 
-        ident_max = max(identity, na.rm = T)), 
+    , .(ident_min = min(identity, na.rm = TRUE), 
+        ident_max = max(identity, na.rm = TRUE)), 
     by = .(id1, id2, name1, name2, subtype, orthology_type)]
   
   
@@ -562,7 +498,7 @@ get_ensembl_paralogs <- \(path,
   #}
   
   #if (!include_ensembl_families) {
-  ensembl_paralogs <- copy(ensembl_paralogs)[, .(ident = max(ident_max, na.rm = T)), by = .(sorted_pair, orthology_type, subtype)]
+  ensembl_paralogs <- copy(ensembl_paralogs)[, .(ident = max(ident_max, na.rm = TRUE)), by = .(sorted_pair, orthology_type, subtype)]
   #  }
   
   #  if (include_ensembl_families) {
@@ -571,7 +507,7 @@ get_ensembl_paralogs <- \(path,
   #      by = .(sorted_pair, orthology_type, subtype, family_size, fam_id)]
   #    }
   
-  ensembl_paralogs[, c("gene1", "gene2") := tstrsplit(sorted_pair, "_")]  
+  ensembl_paralogs[, c("gene1", "gene2") := tstrsplit(sorted_pair, ";")]  
   
   message(paste0(ensembl_paralogs[, .N], " ENSEMBL paralog pairs imported."))
   
@@ -599,8 +535,8 @@ get_ucsc_cytobands <- function(version = "hg38") {
                                      arm = fcase(grepl("p", name), "p",
                                                  grepl("q", name), "q",
                                                  default = NA))]
-  ucsc_cytobands <- ucsc_cytobands[, .(start = min(start, na.rm = T),
-                                       end = max(end, na.rm = T)),
+  ucsc_cytobands <- ucsc_cytobands[, .(start = min(start, na.rm = TRUE),
+                                       end = max(end, na.rm = TRUE)),
                                    by = .(chr, arm)]
 
   return(ucsc_cytobands)
@@ -614,7 +550,7 @@ get_ucsc_cytobands <- function(version = "hg38") {
 
 ## ---- import_depmap function ----
 
-import_depmap <- \(file, impute = F, verbose = T) {
+import_depmap <- \(file, impute = FALSE, verbose = TRUE) {
 
   object <- as.matrix(data.table::fread(file), rownames = 1)
   colnames(object) <- stringr::str_split_i(colnames(object), " \\(", 1)
@@ -629,20 +565,10 @@ import_depmap <- \(file, impute = F, verbose = T) {
         base::paste0(base::round(na_perc*100, 3), " percent of values are imputed."))
     }
     for (i in 1:ncol(object)) {
-      object[,i][base::is.na(object[,i])] <- base::mean(object[,i], na.rm = T)}
+      object[,i][base::is.na(object[,i])] <- base::mean(object[,i], na.rm = TRUE)}
   }
   return(object)
 }
-
-## ---- R_functions/l.R ----
-.f <- "l.R"
-#' @export l
-
-## ---- l function ----
-
-l <- \(x) {
-  return(base::length(x))
-  }
 
 ## ---- R_functions/melt_array_to_dt.R ----
 .f <- "melt_array_to_dt.R"
@@ -680,7 +606,7 @@ melt_array_to_dt <- \(data, row.name = "row",
 
 mkdir <- \(directory) {
   if (!base::dir.exists(directory)) {
-    base::dir.create(directory, recursive = T, showWarnings = F)
+    base::dir.create(directory, recursive = TRUE, showWarnings = FALSE)
   }
 }
 
@@ -696,13 +622,13 @@ print_md <- \(file) {base::cat(readr::read_lines(file), sep = "\n")}
 #' @importFrom progress progress_bar
 #' @export progbar
 
-progbar <- \(total = 100, show_eta = T) {
+progbar <- \(total = 100, show_eta = TRUE) {
   progress::progress_bar$new(
     total = total,
     format = base::ifelse(show_eta, c("[:bar] :percent ETA: :eta",
                                       "[:bar] :percent")),
     width = 50,
-    force = T)
+    force = TRUE)
 }
 
 ## ---- R_functions/sort_gene_pairs.R ----
@@ -711,7 +637,7 @@ progbar <- \(total = 100, show_eta = T) {
 
 ## ---- sort_gene_pairs function ----
 
-sort_gene_pairs <- function(genes1, genes2, sep = "_") {
+sort_gene_pairs <- function(genes1, genes2, sep = ";") {
   base::paste(base::pmin(genes1, genes2), base::pmax(genes1, genes2), sep = sep)
 }
 
@@ -732,26 +658,26 @@ combat_methods <- c("lineage", "growthpattern", "chromosome", "chromosome_arm")
 
 # filepaths
 
-depmap_filepath <- file.path("D:", "Promotion_databases", "depmap", .dm)
+depmap_filepath <- file.path("D:", "Promotion_databases", "depmap", "23Q2")
 cache <- file.path("D:", "Promotion_cache", "BaCoN")
 large_cache <- file.path("G:", "Promotion_cache_large", "BaCoN")
 
 reviewer_response_fpath <- file.path(large_cache, "reviewer_response")
-mkdir(reviewer_response_fpath)
+dir.create(reviewer_response_fpath, recursive = TRUE, showWarnings = FALSE)
 
-result_dir <- file.path(cache, paste0(.dm, "_results")); mkdir(result_dir)
-fig_directory <- "figures_new"; mkdir(fig_directory)
+result_dir <- file.path(cache, paste0("23Q2", "_results")); dir.create(result_dir, recursive = TRUE, showWarnings = FALSE)
+fig_directory <- "figures_new"; dir.create(fig_directory, recursive = TRUE, showWarnings = FALSE)
 
 perturbseq_filepath <- file.path("D:", "Promotion_databases", "perturbseq_datasets")
 paralog_standards_filepath <- file.path("D:", "Promotion_databases", "paralog_standards")
 
 lm_instructions_fpath <- file.path(large_cache, 
-                                   str_c(.dm, "_linear_regression_cache_instructions"))
-mkdir(lm_instructions_fpath)
+                                   str_c("23Q2", "_linear_regression_cache_instructions"))
+dir.create(lm_instructions_fpath, recursive = TRUE, showWarnings = FALSE)
 
 linreg_filepath <- file.path(large_cache, 
-                             str_c(.dm, "_linear_regression"))
-mkdir(linreg_filepath)
+                             str_c("23Q2", "_linear_regression"))
+dir.create(linreg_filepath, recursive = TRUE, showWarnings = FALSE)
 ## ---- generate gene database ----
 
 ncbi <- list(version = "GCF_000001405.40_GRCh38.p14")
@@ -762,14 +688,14 @@ ncbi$url <- str_c("https://ftp.ncbi.nih.gov",
 
 ncbi$fpath <- file.path(cache, 
                         "NCBI", str_c("assembly_", 
-                                      ncbi$version)); mkdir(ncbi$fpath)
+                                      ncbi$version)); dir.create(ncbi$fpath, recursive = TRUE, showWarnings = FALSE)
 
 .fname <- str_c(ncbi$version, "_feature_table.txt.gz")
 .file <- file.path(ncbi$fpath, .fname)
 if (!file.exists(.file)) {
-  utils::download.file(str_c(ncbi$url, .fname), .file, method = "curl", quiet = T)}
+  utils::download.file(str_c(ncbi$url, .fname), .file, method = "curl", quiet = TRUE)}
 
-feature_table <- fread(.file, check.names = T)
+feature_table <- fread(.file, check.names = TRUE)
 setnames(feature_table, tolower)
 feature_table <- feature_table[assembly_unit == "Primary Assembly" & 
                                  chromosome != ""]
@@ -799,11 +725,12 @@ saveRDS(feature_table_protein_coding,
 
 
 # Retrieve UCSC cytoband and chromosome information
-ucsc_cytobands <- get_ucsc_cytobands() %>% cacheR("UCSC_cytobands_hg38", cache)
+# Former cache: file.path(cache, "UCSC_cytobands_hg38.rds")
+ucsc_cytobands <- get_ucsc_cytobands()
 
 
 
-chr_sizes <- ucsc_cytobands[, .(chr_size = max(end, na.rm = T)), by = chr]
+chr_sizes <- ucsc_cytobands[, .(chr_size = max(end, na.rm = TRUE)), by = chr]
 
 # The gathered infos are merged into a gene database, 
 # containing the chromosome arm location of each gene. 
@@ -835,12 +762,12 @@ gene_database
 ## ---- import DepMap ----
 
 chronos_complete <- file.path(
-  depmap_filepath, str_c(.dm, "_CRISPRGeneEffect.csv")) %>% 
-  import_depmap(impute = T) # impute missing values with colmeans
+  depmap_filepath, str_c("23Q2", "_CRISPRGeneEffect.csv")) %>% 
+  import_depmap(impute = TRUE) # impute missing values with colmeans
 
 gene_expression_complete <- file.path(
   depmap_filepath, 
-  str_c(.dm, "_OmicsExpressionProteinCodingGenesTPMLogp1.csv")) %>% 
+  str_c("23Q2", "_OmicsExpressionProteinCodingGenesTPMLogp1.csv")) %>% 
   import_depmap()
 
 
@@ -873,17 +800,17 @@ unexpressed_genes <- names(which(
   apply(gene_expression_complete[cl_subset_default,] == 0, 2, all)))
 
 
-if (.dm == "24Q2") {
+if ("23Q2" == "24Q2") {
   chronos_uncorrected_complete <- file.path(
     depmap_filepath, 
-    str_c(.dm, "_CRISPRGeneEffectUncorrected.csv")) %>% import_depmap(impute = T)
+    str_c("23Q2", "_CRISPRGeneEffectUncorrected.csv")) %>% import_depmap(impute = TRUE)
   
   chronos_uncorrected <- chronos_uncorrected_complete[cl_subset_default,
                                                       chronos_genes]
   }
 ## ---- sample information ----
 
-covariates <- fread(file.path(depmap_filepath, str_c(.dm, "_Model.csv")))
+covariates <- fread(file.path(depmap_filepath, str_c("23Q2", "_Model.csv")))
 
 covariates <- covariates[, .(ccle_code = CCLEName, 
                              cell_line = ModelID, 
@@ -913,7 +840,7 @@ cols <- c("growthpattern", "oncotreeprimarydisease",
 for (s in strs_to_replace) {
   covariates[, (cols) := lapply(.SD, \(.) gsub(s, "_", .)), .SDcols = cols]}
 
-saveRDS(covariates, file.path(cache, str_c("depmap_", .dm, "_covariates.rds")))
+saveRDS(covariates, file.path(cache, str_c("depmap_", "23Q2", "_covariates.rds")))
 
 ## ---- initialize dynamic gene space parameters ----
 
@@ -924,14 +851,14 @@ dynamic_range_combinations <- list(expression_gene_sets = data.table(
   exp_th = expression_ths, 
   exp_genes = sapply(expression_ths, \(.e_th) {
     names(which(apply(gene_expression_complete[cl_subset_default,] >= 3, 
-                      2, sum, na.rm = T) >= .e_th))}, simplify = F)), 
+                      2, sum, na.rm = TRUE) >= .e_th))}, simplify = FALSE)), 
   chronos_gene_sets = data.table(
     chr_th = chronos_ths, 
     chr_genes = sapply(
       chronos_ths, 
       \(.c_th) {names(
         which(apply(abs(chronos_complete) > .c_th, 2, sum) >= 30))}, 
-      simplify = F)))
+      simplify = FALSE)))
 
 dynamic_range_combinations$all_combinations <- data.table(
   expand.grid(exp_th = expression_ths, chr_th = chronos_ths))
@@ -940,8 +867,8 @@ dynamic_range_combinations$all_combinations[, `:=`(
 
 
 dynamic_range_combinations <- dynamic_range_combinations$all_combinations %>%
-  merge(dynamic_range_combinations$expression_gene_sets, by = "exp_th", all.x = T) %>%
-  merge(dynamic_range_combinations$chronos_gene_sets, by = "chr_th", all.x = T)
+  merge(dynamic_range_combinations$expression_gene_sets, by = "exp_th", all.x = TRUE) %>%
+  merge(dynamic_range_combinations$chronos_gene_sets, by = "chr_th", all.x = TRUE)
 
 
 dynamic_range_combinations[, `:=`(n_exp_genes = sapply(exp_genes, l), 
@@ -1051,11 +978,11 @@ chronos_chunks_complete <- split_gene_set(chronos_genes_only_complete, chunk_siz
 
 id <- 1
 
-for (i in 1:l(expression_chunks)) {
+for (i in 1:length(expression_chunks)) {
   
   # Adding "default" gene space
   
-  for (j in 1:l(chronos_chunks)) {
+  for (j in 1:length(chronos_chunks)) {
     n <- str_c("size", chunk_size, id, "default", sep = "_")
     chunk_definition[[n]] <- data.table(name = n, 
                                         size = chunk_size, 
@@ -1066,7 +993,7 @@ for (i in 1:l(expression_chunks)) {
   
   # Adding remaining area of the complete gene space
   
-  for (j in 1:l(chronos_chunks_complete)) {
+  for (j in 1:length(chronos_chunks_complete)) {
     n <- str_c("size", chunk_size, id, "complete", sep = "_")
     chunk_definition[[n]] <- data.table(
       name = n, 
@@ -1077,8 +1004,8 @@ for (i in 1:l(expression_chunks)) {
     id <- id + 1}
 }
 
-for (i in 1:l(expression_chunks_complete)) {
-  for (j in 1:l(chronos_chunks)) {
+for (i in 1:length(expression_chunks_complete)) {
+  for (j in 1:length(chronos_chunks)) {
     n <- str_c("size", chunk_size, id, "complete", sep = "_")
     chunk_definition[[n]] <- data.table(
       name = n, 
@@ -1087,7 +1014,7 @@ for (i in 1:l(expression_chunks_complete)) {
       exp_genes = list(expression_chunks_complete[[i]]), 
       chr_genes = list(chronos_chunks[[j]]))
     id <- id + 1}
-  for (j in 1:l(chronos_chunks_complete)) {
+  for (j in 1:length(chronos_chunks_complete)) {
     n <- str_c("size", chunk_size, id, "complete", sep = "_")
     chunk_definition[[n]] <- data.table(
       name = n, 
@@ -1126,13 +1053,13 @@ work_on_cache_file <- \(instruction_file, target_file) {
   .d <- expand_grid_dt(instructions$expression_genes, 
                        instructions$chronos_genes, "exp_gene", "chr_gene")
   .d[, to_compute := instructions$to_compute]
-  .d[exp_gene %in% instructions$genes_to_skip, to_compute := F]
+  .d[exp_gene %in% instructions$genes_to_skip, to_compute := FALSE]
   
   .chronos_genes_oi <- .d[(to_compute), unique(get("chr_gene"))]
   pb <- progress_bar$new(
     format = "[:bar] :percent  (:current/:total, :tick_rate/s) ETA: :eta", 
     total = length(.chronos_genes_oi), 
-    width = 75, force = T)
+    width = 75, force = TRUE)
   
   for (.chr_goi in .chronos_genes_oi) {
     .i <- .d[, .I[(to_compute) & chr_gene == .chr_goi]]
@@ -1146,7 +1073,7 @@ work_on_cache_file <- \(instruction_file, target_file) {
                                       .expression_gene = .eg, 
                                       .cl_set = instructions$cell_lines, 
                                       .tag = instructions$lm_tag)) %>% summary()}, 
-      .d[.i, get("chr_gene")], .d[.i, get("exp_gene")], SIMPLIFY = F)
+      .d[.i, get("chr_gene")], .d[.i, get("exp_gene")], SIMPLIFY = FALSE)
     
     
     
@@ -1160,31 +1087,31 @@ work_on_cache_file <- \(instruction_file, target_file) {
 
 build_lm_matrix <- \(rownames, colnames, 
                      files_needed, filepath, 
-                     return_everything = F) {
+                     return_everything = FALSE) {
   if (return_everything) {print("Returning everything.")}
   
-  files_found <- gsub(".rds", "", basename(list.files(filepath, ".rds$", full.names = T)))
+  files_found <- gsub(".rds", "", basename(list.files(filepath, ".rds$", full.names = TRUE)))
   files_available <- intersect(files_needed, files_found)
   
   if (all(files_needed %in% files_available)) {
     message("Cache complete!")
   } else {
-    message(str_c(l(setdiff(files_needed, files_available)), 
+    message(str_c(length(setdiff(files_needed, files_available)), 
                   " cache files are missing. Please compute them first."))
   }
   
   message("Generating list of arrays...")
   
   small_arrays <- list()
-  pb <- progbar(l(files_available))
+  pb <- progbar(length(files_available))
   
   for (.f in files_available) {
     .egenes <- chunk_definition[name == .f, unlist(exp_genes)]
     .cgenes <- chunk_definition[name == .f, unlist(chr_genes)]
     
     .data <- readRDS(file.path(filepath, str_c(.f, ".rds")))
-    .check <- .data[, all(exp_gene == rep(.egenes, l(.cgenes))) & 
-                      all(chr_gene == rep(.cgenes, each = l(.egenes)))]
+    .check <- .data[, all(exp_gene == rep(.egenes, length(.cgenes))) & 
+                      all(chr_gene == rep(.cgenes, each = length(.egenes)))]
     
     .pval_arr <- empty_array(list(.egenes, .cgenes))
     .slope_arr <- empty_array(list(.egenes, .cgenes))
@@ -1213,7 +1140,7 @@ build_lm_matrix <- \(rownames, colnames,
   
   message("Fill complete array...")
   
-  pb <- progbar(l(files_available))
+  pb <- progbar(length(files_available))
   complete_array <- empty_array(list(rownames, colnames))
   
   for (.f in files_available) {
@@ -1230,257 +1157,35 @@ build_lm_matrix <- \(rownames, colnames,
 }
 ```
 
-```{r, eval=FALSE}
+```{r}
 ## ---- paralog sets ----
 
-.fpath <- file.path(cache, "ensembl_paralogs")
-mkdir(.fpath)
+paralog_pairs <- lapply(BaconData::paralog_sets, data.table::copy)
+paralog_pairs$ensembl <- data.table::copy(BaconData::ensembl_paralogs)
 
-if (F) {
-  #The Function executes a database query using Biomart. 
-  #This might not always be successful. 
-  #In these cases, this step has to be repeated, until a local cache of the 
-  #paralog data types is generated. 
-  build_ensembl_paralog_cache(.fpath)
-}
+paralog_pairs$ensembl <- paralog_pairs$ensembl %>%
+  merge(feature_table_protein_coding[, .(gene = symbol, chr1 = chromosome)],
+        by.x = "gene1", by.y = "gene", all.x = TRUE) %>%
+  merge(feature_table_protein_coding[, .(gene = symbol, chr2 = chromosome)],
+        by.x = "gene2", by.y = "gene", all.x = TRUE)
 
-
-# 20% minimum sequence identity
-paralog_pairs$ensembl <- get_ensembl_paralogs(.fpath, 
-                                              min_identity = 20, 
-                                              only_pairs = F)
-
-
-## ---- import paralogs curie ----
-
-# download the relaxed ohnolog pairs file from the ohnologs.curie.fr database:
-# "http://ohnologs.curie.fr/cgi-bin/DownloadBrowse.cgi?crit=[C]&org=hsapiens&opt=pairs&wgd=2R" -> 
-# file.path(paralog_standards_filepath, "curie_ohnologs", "hsapiens.Pairs.Relaxed.2R.txt")
-
-ohnolog_pairs_curie <- fread(
-  file.path(paralog_standards_filepath, 
-            "curie_ohnologs", 
-            "hsapiens.Pairs.Relaxed.2R.txt"), 
-  sep = "\t", check.names = T)
-ohnolog_pairs_curie <- ohnolog_pairs_curie[
-  Gene.type == "protein_coding", 
-  .(Ohno1, Ohno2, 
-    Symbol1, Symbol2, 
-    Og.mean = Og.weighted.global.mean, 
-    self.mean = Self.weighted.global.mean)]
-
-paralog_pairs$ohnologs <- ohnolog_pairs_curie[
-  Og.mean < 0.05 & self.mean < 0.3, 
-  .(sorted_pair = sort_gene_pairs(Symbol1, Symbol2), 
-    gene1 = Symbol1, 
-    gene2 = Symbol2)]
-
-
-## ---- import paralogs dekegel ----
-
-# download "mmc2.csv" and mmc2.xlsx" from the supplementary files of 
-# [DeKegel et al., 2021](https://doi.org/10.1016/j.cels.2021.08.006)
-# to file.path(paralog_standards_filepath, "dekegel2021_supplementary").
-
-paralog_pairs$dekegel_val <- data.table(
-  read_excel(
-    file.path(paralog_standards_filepath, 
-              "dekegel2021_supplementary", 
-              "mmc2.xlsx")))[
-                !is.na(A1), 
-                .(sorted_pair = sort_gene_pairs(A1, A2), 
-                  gene1 = A1, gene2 = A2)]
-
-paralog_pairs$dekegel <- fread(file.path(paralog_standards_filepath, 
-                                         "dekegel2021_supplementary", 
-                                         "mmc5.csv"), header = T)
-paralog_pairs$dekegel[, sorted_pair := sort_gene_pairs(A1, A2)]
-
-
-paralog_pairs$dekegel <- paralog_pairs$dekegel[
-  A2_status_coef < 0 & A2_status_p_adj < 0.1, 
-  .(sorted_pair, gene1 = A1, gene2 = A2)]
-
-## ---- deprecated import paralogs dekegel ----
-
-# run before paralog_pairs$dekegel is subsetted. The nonSL pairs are collected 
-# based on other filter criteria. 
-#nonSL_paralog_pairs$dekegel_nonSL <- paralog_pairs$dekegel[A2_status_p > 0.05, 
-#.(sorted_pair, gene1 = A1, gene2 = A2)]
-
-## ---- import paralogs ito ----
-
-
-# download 41588_2021_967_MOESM2_ESM.xlsx from the supplementary files of 
-# [Ito et al., 2021](https://doi.org/10.1038/s41588-021-00967-z)
-# to file.path(paralog_standards_filepath, "Ito2021_supplementary").
-
-files <- str_c("Supplementary table ", 8:10)
-names(files) <- c("LFC", "pval", "FDR")
-ito_cell_lines <- c("A549", "GI1", "HS936T", "HS944T", 
-                    "HSC5", "IPC298", "MEL202", "MELJUSO", 
-                    "MEWO", "PATU8988S", "PK1")
-
-ito_predictions <- sapply(names(files), 
-                          \(n) data.table(
-                            read_excel(
-                              file.path(paralog_standards_filepath, 
-                                        "Ito2021_supplementary", 
-                                        "41588_2021_967_MOESM2_ESM.xlsx"), 
-                              sheet = files[[n]], skip = 2)) %>% 
-                            melt.data.table(id.vars = "...1", 
-                                            variable.name = "tissue", 
-                                            value.name = n), simplify = F)
-
-ito_predictions <- data.table(Reduce(
-  \(x1, x2) {merge(x1, x2, by = c("...1", "tissue"))}, ito_predictions))
-ito_predictions[, c("gene1", "gene2") := tstrsplit(...1, ";")]
-for (cl in ito_cell_lines) {ito_predictions[grepl(cl, tissue), cell_line := cl]}
-ito_predictions[, tissue := tolower(gsub(
-  str_c(ito_cell_lines, "_", collapse = "|"), "", tissue))]
-ito_predictions <- ito_predictions[, .(
-  sorted_pair = sort_gene_pairs(gene1, gene2), 
-  gene1, gene2, cell_line, tissue, LFC, pval, FDR)]
-ito_predictions <- ito_predictions[order(cell_line, sorted_pair)]
-
-ito_predictions[, n_sign_cell_lines := sum(LFC > 0 & FDR <= 0.05), 
-                by = sorted_pair]
-
-#nonSL_paralog_pairs$ito_nonSL <- ito_predictions[n_sign_cell_lines == 0, 
-# .(sorted_pair, gene1, gene2)]
-paralog_pairs$ito <- ito_predictions[n_sign_cell_lines >= 1, 
-                                     .(sorted_pair, gene1, gene2)]
-
-
-
-
-## ---- import paralogs anvar ----
-
-# download "Supp_table7.xlsx" from the supplementary files of 
-# [Anvar et al.](https://doi.org/10.6084/m9.figshare.24243832.v1)
-# to file.path(paralog_standards_filepath, "Anvar2024_supplementary").
-
-anvar_lfc <- fread(file.path(paralog_standards_filepath, 
-                             "Anvar2024_supplementary", 
-                             "Supp_table7.txt"))
-anvar_lfc <- anvar_lfc[, .(Gene, 
-                           A375 = A375CP1906_T21, 
-                           A549 = A549_T21, 
-                           Meljuso = MeljusoCP1905_T21, 
-                           K562 = k562_T8)]
-
-anvar_lfc[!grepl("_", Gene), gene1 := Gene]
-anvar_lfc[grepl("_", Gene), str_c("gene", 1:4) := tstrsplit(Gene, "_")]
-
-anvar_lfc <- anvar_lfc %>% 
-  melt.data.table(id.vars = c("Gene", str_c("gene", 1:4)), 
-                  value.name = "comb_LFC", 
-                  variable.name = "cell_line", 
-                  variable.factor = F)
-anvar_lfc <- anvar_lfc %>% split(anvar_lfc$cell_line)
-
-anvar_lfc <- sapply(names(anvar_lfc), \(.cl) {
-  .d <- anvar_lfc[[.cl]][str_count(Gene, "_") == 1] %>% 
-    merge(anvar_lfc[[.cl]][, .(Gene, gene1_LFC = comb_LFC)], 
-          by.x = "gene1", by.y = "Gene", all.x = T) %>%
-    merge(anvar_lfc[[.cl]][, .(Gene, gene2_LFC = comb_LFC)], 
-          by.x = "gene2", by.y = "Gene", all.x = T) %>%
-    merge(anvar_lfc[[.cl]][, .(Gene, gene3_LFC = comb_LFC)], 
-          by.x = "gene3", by.y = "Gene", all.x = T) %>%
-    merge(anvar_lfc[[.cl]][, .(Gene, gene4_LFC = comb_LFC)], 
-          by.x = "gene4", by.y = "Gene", all.x = T)
-  .d[, expected := apply(.SD, 1, sum, na.rm = T), 
-     .SDcols = str_c("gene", 1:4, "_LFC")]
-  .d[, c(.cl) := comb_LFC - expected]
-  .d[, .SD, .SDcols = c("Gene", "gene1", "gene2", .cl)]
-}, simplify = F) %>% 
-  Reduce(\(.d1, .d2) {merge(.d1, .d2, by = c("Gene", "gene1", "gene2"))}, .)
-
-anvar_lfc[, n_ess := apply(.SD <= -1, 1, sum, na.rm = T), 
-          .SDcols = c("A375", "A549", "K562", "Meljuso")]
-anvar_lfc[, sorted_pair := sort_gene_pairs(gene1, gene2)]
-
-paralog_pairs$anvar <- copy(
-  anvar_lfc[n_ess >= 1, 
-            .(sorted_pair, gene1, gene2, n_ess, A375, A549, K562, Meljuso)])
-
-## ---- import paralogs anvar standard ----
-
-# download "Supp_table2.xlsx" from the supplementary files of 
-# [Anvar et al.](https://doi.org/10.6084/m9.figshare.24243832.v1)
-# to file.path(paralog_standards_filepath, "Anvar2024_supplementary").
-
-paralog_pairs$anvar_standard <- data.table(read_xlsx(
-  file.path(paralog_standards_filepath, 
-            "Anvar2024_supplementary", 
-            "Supp_table2.xlsx"), sheet = 1))
-paralog_pairs$anvar_standard[, c("gene1", "gene2") := tstrsplit(...1, ":")]
-
-paralog_pairs$anvar_standard <- paralog_pairs$anvar_standard[
-  , .(sorted_pair = sort_gene_pairs(gene1, gene2), gene1, gene2, score)]
-
-## ---- import paralogs thompson ----
-
-# download "41467_2021_21478_MOESM8_ESM.xlsx" from the supplementary files of 
-# [Thompson et al.](https://doi.org/10.1038/s41467-021-21478-9)
-# to file.path(dirs$databases, "thompson2021_supplementary")
-
-
-thompson_paralogs <- read_xlsx(
-  file.path(paralog_standards_filepath, 
-            "thompson2021_supplementary", 
-            "41467_2021_21478_MOESM8_ESM.xlsx"), skip = 3) %>% 
-  setDT
-paralog_pairs$thompson <- thompson_paralogs[, unique(c(A375, Mewo, RPE))]
-paralog_pairs$thompson <- data.table(
-  sorted_pair = paralog_pairs$thompson[!is.na(paralog_pairs$thompson)])
-
-paralog_pairs$thompson[, c("gene1", "gene2") := tstrsplit(sorted_pair, "_")]
-paralog_pairs$thompson[, `:=`(A375 = sorted_pair %in% thompson_paralogs[, A375], 
-                              Mewo = sorted_pair %in% thompson_paralogs[, Mewo], 
-                              RPE = sorted_pair %in% thompson_paralogs[, RPE])]
-paralog_pairs$thompson[, `:=`(sorted_pair = sort_gene_pairs(gene1, gene2), 
-                              sign_cell_lines = apply(.SD, 1, sum, na.rm = T)), 
-                       .SDcols = c("A375", "Mewo", "RPE")]
-paralog_pairs$thompson <- paralog_pairs$thompson[sign_cell_lines > 1]
-
-## ---- add chromosome info ----
-
-# using the NCBI data, we add the chromosome of each gene to each paralog set
-# of the list
-
-paralog_pairs <- lapply(
-  paralog_pairs, 
-  \(x) {
-    x %>% merge(feature_table_protein_coding[, .(gene = symbol, chr1 = chromosome)], 
-                by.x = "gene1", by.y = "gene", all.x = T) %>% 
-      merge(feature_table_protein_coding[, .(gene = symbol, chr2 = chromosome)], 
-            by.x = "gene2", by.y = "gene", all.x = T)})
-
-
-## ---- import paralogs schaeffer ----
-
-#schaeffer_pairs <- read_xlsx(file.path(paralog_standards_filepath, 
-#                                       "schaeffer2024_supplementary", 
-#                                       "mmc2.xlsx")) %>% setDT
-#schaeffer_pairs <- schaeffer_pairs[, .(sorted_pair = sort_gene_pairs(mut_gene, target_gene), gene1 = mut_gene, gene2 = target_gene)]
 
 
 # export paralog sets
 
-mkdir(file.path(cache, "important_gene_pairs"))
-for (.n in names(paralog_pairs)) {
-  saveRDS(paralog_pairs[[.n]], 
-          file.path(cache, 
-                    "important_gene_pairs", 
-                    str_c("paralog_pairs_", .n, ".rds")))}
+# dir.create(file.path(cache, "important_gene_pairs"), recursive = TRUE, showWarnings = FALSE)
+# for (.n in names(paralog_pairs)) {
+#   saveRDS(paralog_pairs[[.n]], 
+#           file.path(cache, 
+#                     "important_gene_pairs", 
+#                     str_c("paralog_pairs_", .n, ".rds")))}
 ```
 
 ```{r}
 ## ---- important gene pairs ----
 
-.fpath <- file.path(cache, str_c(.dm, "_important_gene_pairs"))
-mkdir(.fpath)
+.fpath <- file.path(cache, str_c("23Q2", "_important_gene_pairs"))
+dir.create(.fpath, recursive = TRUE, showWarnings = FALSE)
 
 important_pairs_default <- list()
 important_pairs_complete <- list()
@@ -1491,22 +1196,22 @@ all_complete_genes <- union(colnames(gene_expression_complete),
 
 # Coexpressed genes
 
+# Former cache: file.path(cache, "23Q2_coexpression",
+#                         "23Q2_coexpression_default_z_normalized.rds")
 coexpression_default_z <- {
   x <- cor(gene_expression, use = pco)
   x <- x %>% `diag<-`(NA)
-  x <- (x - mean(x, na.rm = T)) / sd(x, na.rm = T)} %>% 
-  cacheR(str_c(.dm, "_coexpression_default_z_normalized"), 
-         file.path(cache, str_c(.dm, "_coexpression")))
+  x <- (x - mean(x, na.rm = TRUE)) / sd(x, na.rm = TRUE)}
 
 
+# Former cache: file.path(.fpath, "coexpressed_z3.rds")
 important_pairs_default$coexpressed_z3 <- {
   x <- coexpression_default_z %>% 
     melt_array_to_dt("gene1", "gene2", "coex_z")
   
   x <- x[coex_z >= 3]
   x[, sorted_pair := sort_gene_pairs(gene1, gene2)]
-  x[gene1 != gene2, get("sorted_pair")]} %>% 
-  cacheR("coexpressed_z3", .fpath)
+  x[gene1 != gene2, get("sorted_pair")]}
 
 
 
@@ -1522,6 +1227,7 @@ armwise_gene_combinations <- list()
 
 message("Same arm...")
 
+# Former cache: file.path(.fpath, "armwise_gene_combinations_same_arm_default.rds")
 armwise_gene_combinations$same_arm_default <- rbindlist(
   sapply(chromosome_arms, \(.arm) {
   .gdb <- gene_database[chromosome_arm == .arm]
@@ -1530,20 +1236,20 @@ armwise_gene_combinations$same_arm_default <- rbindlist(
   .all_combinations <- data.table(arm = .arm, 
                                   expand.grid(gene1 = .all_genes, 
                                               gene2 = .all_genes, 
-                                              stringsAsFactors = F))  
+                                              stringsAsFactors = FALSE))  
   .all_combinations <- .all_combinations %>% 
-    merge(.gdb[, .(gene1 = symbol, pos1 = position)], by = "gene1", all.x = T) %>%
-    merge(.gdb[, .(gene2 = symbol, pos2 = position)], by = "gene2", all.x = T)
+    merge(.gdb[, .(gene1 = symbol, pos1 = position)], by = "gene1", all.x = TRUE) %>%
+    merge(.gdb[, .(gene2 = symbol, pos2 = position)], by = "gene2", all.x = TRUE)
   
   .all_combinations[, `:=`(distance = abs(pos1 - pos2), 
                            sorted_pair = sort_gene_pairs(gene1, gene2))]
   
   .all_combinations <- distinct(
     .all_combinations[gene1 != gene2, .(sorted_pair, arm, distance)])
-  .all_combinations}, simplify = F)) %>%
-  cacheR("armwise_gene_combinations_same_arm_default", .fpath)
+  .all_combinations}, simplify = FALSE))
 
 
+# Former cache: file.path(.fpath, "armwise_gene_combinations_same_arm_complete.rds")
 armwise_gene_combinations$same_arm_complete <- rbindlist(
   sapply(chromosome_arms, \(.arm) {
     .gdb <- gene_database[chromosome_arm == .arm]
@@ -1551,34 +1257,33 @@ armwise_gene_combinations$same_arm_complete <- rbindlist(
                                 intersect(symbol, all_complete_genes)]
     .all_combinations <- data.table(
       arm = .arm, 
-      expand.grid(gene1 = .all_genes, gene2 = .all_genes, stringsAsFactors = F))  
+      expand.grid(gene1 = .all_genes, gene2 = .all_genes, stringsAsFactors = FALSE))  
     .all_combinations <- .all_combinations %>% 
-      merge(.gdb[, .(gene1 = symbol, pos1 = position)], by = "gene1", all.x = T) %>%
-      merge(.gdb[, .(gene2 = symbol, pos2 = position)], by = "gene2", all.x = T)
+      merge(.gdb[, .(gene1 = symbol, pos1 = position)], by = "gene1", all.x = TRUE) %>%
+      merge(.gdb[, .(gene2 = symbol, pos2 = position)], by = "gene2", all.x = TRUE)
     
   .all_combinations[, `:=`(distance = abs(pos1 - pos2), 
                            sorted_pair = sort_gene_pairs(gene1, gene2))]
   
   .all_combinations <- distinct(.all_combinations[gene1 != gene2, 
                                                   .(sorted_pair, arm, distance)])
-  .all_combinations}, simplify = F)) %>%
-  cacheR("armwise_gene_combinations_same_arm_complete", .fpath)
+  .all_combinations}, simplify = FALSE))
 
 
 # cutoff at 10 Mbp
 
 proximity_threshold <- 1e7
 
+# Former cache: file.path(.fpath, str_c("proximity", proximity_threshold, "mbp", "default.rds", sep = "_"))
 important_pairs_default$proximity <- armwise_gene_combinations$same_arm_default[
-  distance <= proximity_threshold, get("sorted_pair")] %>%
-  cacheR(str_c("proximity", proximity_threshold, "mbp", "default", sep = "_"), .fpath)
+  distance <= proximity_threshold, get("sorted_pair")]
 
+# Former cache: file.path(.fpath, str_c("proximity", proximity_threshold, "mbp", "complete.rds", sep = "_"))
 important_pairs_complete$proximity <- armwise_gene_combinations$same_arm_complete[
-  distance <= proximity_threshold, get("sorted_pair")] %>%
-  cacheR(str_c("proximity", proximity_threshold, "mbp", "complete", sep = "_"), .fpath)
+  distance <= proximity_threshold, get("sorted_pair")]
 
 
-message(ifelse(l(important_pairs_default$proximity) == 711272, 
+message(ifelse(length(important_pairs_default$proximity) == 711272, 
                "Proximity standard correct.", "Proximity standard changed!"))
 
 
@@ -1621,22 +1326,22 @@ important_pairs_complete$proximity_l20_mbp <-
 
 message("Same chromosome...")
 
+# Former cache: file.path(.fpath, "same_chromosome_default.rds")
 important_pairs_default$same_chromosome <- sapply(chromosomes[1:24], \(.chr) {
   .gdb <- gene_database[chromosome == .chr]
   .all_genes <- gene_database[chromosome == .chr, intersect(symbol, all_default_genes)]
   .all_combinations <- data.table(chromosome = .chr, 
                                   expand.grid(gene1 = .all_genes, gene2 = .all_genes, 
-                                              stringsAsFactors = F))
+                                              stringsAsFactors = FALSE))
   .all_combinations <- .all_combinations[gene1 != gene2] %>% 
-    merge(.gdb[, .(gene1 = symbol, pos1 = position)], by = "gene1", all.x = T) %>%
-    merge(.gdb[, .(gene2 = symbol, pos2 = position)], by = "gene2", all.x = T)
+    merge(.gdb[, .(gene1 = symbol, pos1 = position)], by = "gene1", all.x = TRUE) %>%
+    merge(.gdb[, .(gene2 = symbol, pos2 = position)], by = "gene2", all.x = TRUE)
   
   .all_combinations[, sorted_pair := sort_gene_pairs(gene1, gene2)]
   
-  .all_combinations[, get("sorted_pair")]}, simplify = F) %>% 
+  .all_combinations[, get("sorted_pair")]}, simplify = FALSE) %>% 
   Reduce(c, .) %>% 
-  unique() %>% 
-  cacheR("same_chromosome_default", .fpath)
+  unique()
 
 important_pairs_default$syntenic_ensembl <- intersect(
   important_pairs_default$same_chromosome, 
@@ -1656,27 +1361,28 @@ important_pairs_default$syntenic_no_ensembl_no_ohnologs <- setdiff(
         paralog_pairs$ohnologs[, get("sorted_pair")]))
 
 
+# Former cache: file.path(.fpath, "same_chromosome_complete.rds")
 important_pairs_complete$same_chromosome <- sapply(chromosomes[1:24], \(.chr) {
   .gdb <- gene_database[chromosome == .chr]
   .all_genes <- gene_database[chromosome == .chr, 
                               intersect(symbol, all_complete_genes)]
   .all_combinations <- data.table(
     chromosome = .chr, 
-    expand.grid(gene1 = .all_genes, gene2 = .all_genes, stringsAsFactors = F))
+    expand.grid(gene1 = .all_genes, gene2 = .all_genes, stringsAsFactors = FALSE))
   .all_combinations <- .all_combinations[gene1 != gene2] %>% 
-    merge(.gdb[, .(gene1 = symbol, pos1 = position)], by = "gene1", all.x = T) %>%
-    merge(.gdb[, .(gene2 = symbol, pos2 = position)], by = "gene2", all.x = T)
+    merge(.gdb[, .(gene1 = symbol, pos1 = position)], by = "gene1", all.x = TRUE) %>%
+    merge(.gdb[, .(gene2 = symbol, pos2 = position)], by = "gene2", all.x = TRUE)
   
   .all_combinations[, sorted_pair := sort_gene_pairs(gene1, gene2)]
   
-  .all_combinations[, get("sorted_pair")]}, simplify = F) %>% 
+  .all_combinations[, get("sorted_pair")]}, simplify = FALSE) %>% 
   Reduce(c, .) %>% 
-  unique() %>% 
-  cacheR("same_chromosome_complete", .fpath)
+  unique()
 
 message("Different arm...")
 
 
+# Former cache: file.path(.fpath, "different_arm_default.rds")
 important_pairs_default$different_arm <- sapply(chromosomes, \(.chr) {
   .arm1 <- str_c("chr", .chr, "p")
   .arm2 <- str_c("chr", .chr, "q")
@@ -1686,10 +1392,10 @@ important_pairs_default$different_arm <- sapply(chromosomes, \(.chr) {
   .all_genes2 <- gene_database[chromosome_arm == .arm2, 
                                intersect(symbol, all_default_genes)]
   
-  .all_combinations1 <- data.table(same_arm = F, arm = .arm1, 
+  .all_combinations1 <- data.table(same_arm = FALSE, arm = .arm1, 
                                    expand.grid(gene1 = .all_genes1, 
                                                gene2 = .all_genes2, 
-                                               stringsAsFactors = F))
+                                               stringsAsFactors = FALSE))
   # in contrast to same-arm predictions, we include these predictions twice, 
   # as each gene on arm 1 can be the buffering or buffered partner to arm 2
   
@@ -1701,26 +1407,26 @@ important_pairs_default$different_arm <- sapply(chromosomes, \(.chr) {
   .all_genes2 <- gene_database[chromosome_arm == .arm2, 
                                intersect(symbol, all_default_genes)]
   
-  .all_combinations2 <- data.table(same_arm = F, arm = .arm1, 
+  .all_combinations2 <- data.table(same_arm = FALSE, arm = .arm1, 
                                    expand.grid(gene1 = .all_genes1, 
                                                gene2 = .all_genes2, 
-                                               stringsAsFactors = F))
+                                               stringsAsFactors = FALSE))
   
   .all_combinations <- rbindlist(list(.all_combinations1, .all_combinations2))
   
   .all_combinations <- .all_combinations[gene1 != gene2] %>% 
-    merge(.gdb[, .(gene1 = symbol, pos1 = position)], by = "gene1", all.x = T) %>%
-    merge(.gdb[, .(gene2 = symbol, pos2 = position)], by = "gene2", all.x = T)
+    merge(.gdb[, .(gene1 = symbol, pos1 = position)], by = "gene1", all.x = TRUE) %>%
+    merge(.gdb[, .(gene2 = symbol, pos2 = position)], by = "gene2", all.x = TRUE)
   
   .all_combinations[, sorted_pair := sort_gene_pairs(gene1, gene2)]
-  .all_combinations[, get("sorted_pair")]}, simplify = F) %>% 
+  .all_combinations[, get("sorted_pair")]}, simplify = FALSE) %>% 
   Reduce(c, .) %>% 
-  unique() %>% 
-  cacheR("different_arm_default", .fpath)
+  unique()
 
 
 
 
+# Former cache: file.path(.fpath, "different_arm_complete.rds")
 important_pairs_complete$different_arm <- sapply(chromosomes, \(.chr) {
   .arm1 <- str_c("chr", .chr, "p")
   .arm2 <- str_c("chr", .chr, "q")
@@ -1730,10 +1436,10 @@ important_pairs_complete$different_arm <- sapply(chromosomes, \(.chr) {
   .all_genes2 <- gene_database[chromosome_arm == .arm2, 
                                intersect(symbol, all_complete_genes)]
   
-  .all_combinations1 <- data.table(same_arm = F, arm = .arm1, 
+  .all_combinations1 <- data.table(same_arm = FALSE, arm = .arm1, 
                                    expand.grid(gene1 = .all_genes1, 
                                                gene2 = .all_genes2, 
-                                               stringsAsFactors = F))
+                                               stringsAsFactors = FALSE))
   
   # in contrast to same-arm predictions, we include these predictions twice, 
   # as each gene on arm 1 can be the buffering or buffered partner to arm 2
@@ -1747,29 +1453,29 @@ important_pairs_complete$different_arm <- sapply(chromosomes, \(.chr) {
   .all_genes2 <- gene_database[chromosome_arm == .arm2, 
                                intersect(symbol, all_complete_genes)]
   
-  .all_combinations2 <- data.table(same_arm = F, arm = .arm1, 
+  .all_combinations2 <- data.table(same_arm = FALSE, arm = .arm1, 
                                    expand.grid(gene1 = .all_genes1, 
                                                gene2 = .all_genes2, 
-                                               stringsAsFactors = F))
+                                               stringsAsFactors = FALSE))
   
   
   .all_combinations <- rbindlist(list(.all_combinations1, .all_combinations2))
   
   .all_combinations <- .all_combinations[gene1 != gene2] %>% 
-    merge(.gdb[, .(gene1 = symbol, pos1 = position)], by = "gene1", all.x = T) %>%
-    merge(.gdb[, .(gene2 = symbol, pos2 = position)], by = "gene2", all.x = T)
+    merge(.gdb[, .(gene1 = symbol, pos1 = position)], by = "gene1", all.x = TRUE) %>%
+    merge(.gdb[, .(gene2 = symbol, pos2 = position)], by = "gene2", all.x = TRUE)
   
   .all_combinations[, sorted_pair := sort_gene_pairs(gene1, gene2)]
-  .all_combinations[, get("sorted_pair")]}, simplify = F) %>% 
+  .all_combinations[, get("sorted_pair")]}, simplify = FALSE) %>% 
   Reduce(c, .) %>% 
-  unique() %>% 
-  cacheR("different_arm_complete", .fpath)
+  unique()
 
 
-if (F) {
+if (FALSE) {
 
 message("Different chromosomes...")
 
+# Former cache: file.path(.fpath, "different_chromosome_default.rds")
 important_pairs_default$different_chromosome <- sapply(seq_along(1:23), \(.i) {
   .chr <- chromosomes[.i]
   message(str_c("Chromosome ", .chr, "..."))
@@ -1779,24 +1485,24 @@ important_pairs_default$different_chromosome <- sapply(seq_along(1:23), \(.i) {
   .all_on_other_chomosomes <- gene_database[
     chromosome %in% .all_other_chromosomes, intersect(symbol, all_default_genes)]
   
-  .all_combinations <- data.table(same_arm = F, chr = str_c("chr", .chr), 
+  .all_combinations <- data.table(same_arm = FALSE, chr = str_c("chr", .chr), 
                                   expand.grid(gene1 = .all_genes, 
                                               gene2 = .all_on_other_chomosomes, 
-                                              stringsAsFactors = F))
+                                              stringsAsFactors = FALSE))
   # also here we count each pairing twice, as each chromosome can be buffering and buffered. 
   
   .all_combinations <- rbindlist(list(.all_combinations, .all_combinations))
   .all_combinations <- .all_combinations[gene1 != gene2]
   .all_combinations[, sorted_pair := sort_gene_pairs(gene1, gene2)]
   
-  .all_combinations[, get("sorted_pair")]}, simplify = F) %>% 
+  .all_combinations[, get("sorted_pair")]}, simplify = FALSE) %>% 
   Reduce(c, .) %>% 
-  unique() %>% 
-  cacheR("different_chromosome_default", .fpath)
+  unique()
 
 
 
 
+# Former cache: file.path(.fpath, "different_chromosome_complete.rds")
 important_pairs_complete$different_chromosome <- sapply(seq_along(1:23), \(.i) {
   .chr <- chromosomes[.i]
   .all_other_chromosomes <- chromosomes[(.i+1):24]
@@ -1804,10 +1510,10 @@ important_pairs_complete$different_chromosome <- sapply(seq_along(1:23), \(.i) {
   .all_on_other_chomosomes <- gene_database[chromosome %in% .all_other_chromosomes, 
                                             intersect(symbol, all_complete_genes)]
   
-  .all_combinations <- data.table(same_arm = F, chr = str_c("chr", .chr), 
+  .all_combinations <- data.table(same_arm = FALSE, chr = str_c("chr", .chr), 
                                   expand.grid(gene1 = .all_genes, 
                                               gene2 = .all_on_other_chomosomes, 
-                                              stringsAsFactors = F))
+                                              stringsAsFactors = FALSE))
   
   # also here we count each pairing twice, 
   # as each chromosome can be buffering and buffered. 
@@ -1816,10 +1522,9 @@ important_pairs_complete$different_chromosome <- sapply(seq_along(1:23), \(.i) {
   .all_combinations <- .all_combinations[gene1 != gene2]
   .all_combinations[, sorted_pair := sort_gene_pairs(gene1, gene2)]
   
-  .all_combinations[, get("sorted_pair")]}, simplify = F) %>% 
+  .all_combinations[, get("sorted_pair")]}, simplify = FALSE) %>% 
   Reduce(c, .) %>% 
-  unique() %>% 
-  cacheR("different_chromosome_complete", .fpath)
+  unique()
 
 }
 ```
@@ -1827,70 +1532,68 @@ important_pairs_complete$different_chromosome <- sapply(seq_along(1:23), \(.i) {
 ```{r, eval=FALSE}
 coords_of_pairs <- \(matrix, pairs) {
   x <- melt_array_to_dt(matrix, "gene1", "gene2", "value")
-  return(x[, .I[(str_c(gene1, "_", gene2) %in% pairs) |
-                  (str_c(gene2, "_", gene1) %in% pairs)]])
+  return(x[, .I[(str_c(gene1, ";", gene2) %in% pairs) |
+                  (str_c(gene2, ";", gene1) %in% pairs)]])
 }
 
-if (.dm == "23Q2" & F) {
+if ("23Q2" == "23Q2" & FALSE) {
   ## ---- gene pair set coordinates ----
 
-  .fpath <- file.path(cache, str_c(.dm, "_gene_set_coordinates"))
-  mkdir(.fpath)
+  .fpath <- file.path(cache, str_c("23Q2", "_gene_set_coordinates"))
+  dir.create(.fpath, recursive = TRUE, showWarnings = FALSE)
 
 
 
-  default_template <- empty_array(list(expression_genes, chronos_genes), F)
+  default_template <- empty_array(list(expression_genes, chronos_genes), FALSE)
   complete_template <- empty_array(list(colnames(gene_expression_complete), 
-                                        colnames(chronos_complete)), F)
+                                        colnames(chronos_complete)), FALSE)
 
+  gene_set_coordinates <- list(default_paralogs = list(), default = list(),
+                               complete_paralogs = list(), complete = list())
 
   # Default sets
 
   for (.n in names(paralog_pairs)) {
     message(.n)
-    .d <- {
+    # Former cache: file.path(.fpath, str_c("gene_set_coordinates_default_paralogs", .n, paralog_pairs[[.n]][, .N], "pairs.rds", sep = "_"))
+    gene_set_coordinates$default_paralogs[[.n]] <- {
       x <- default_template
-      x[coords_of_pairs(x, paralog_pairs[[.n]]$sorted_pair)] <- T
-      x} %>% cacheR(str_c("gene_set_coordinates_default_paralogs", .n, 
-                          paralog_pairs[[.n]][, .N], "pairs", sep = "_"), 
-                    .fpath)}
+      x[coords_of_pairs(x, paralog_pairs[[.n]]$sorted_pair)] <- TRUE
+      x}}
 
 
   for (.n in names(important_pairs_default)) {
     message(.n)
-    .d <- {
+    # Former cache: file.path(.fpath, str_c("gene_set_coordinates_default", .n, length(important_pairs_default[[.n]]), "pairs.rds", sep = "_"))
+    gene_set_coordinates$default[[.n]] <- {
       x <- default_template
-      x[coords_of_pairs(x, important_pairs_default[[.n]])] <- T
-      x} %>% cacheR(str_c("gene_set_coordinates_default", .n, 
-                          l(important_pairs_default[[.n]]), "pairs", sep = "_"), 
-                    .fpath)}
+      x[coords_of_pairs(x, important_pairs_default[[.n]])] <- TRUE
+      x}}
 
 
   # Complete sets
 
   for (.n in names(paralog_pairs)) {
     message(.n)
-    .d <- {
+    # Former cache: file.path(.fpath, str_c("gene_set_coordinates_complete_paralogs", .n, paralog_pairs[[.n]][, .N], "pairs.rds", sep = "_"))
+    gene_set_coordinates$complete_paralogs[[.n]] <- {
       x <- complete_template
-      x[coords_of_pairs(x, paralog_pairs[[.n]]$sorted_pair)] <- T
-      x} %>% cacheR(str_c("gene_set_coordinates_complete_paralogs", .n, 
-                          paralog_pairs[[.n]][, .N], "pairs", sep = "_"), 
-                    .fpath)}
+      x[coords_of_pairs(x, paralog_pairs[[.n]]$sorted_pair)] <- TRUE
+      x}}
 
 
   for (.n in names(important_pairs_complete)) {
     message(.n)
-    .d <- {
+    # Former cache: file.path(.fpath, str_c("gene_set_coordinates_complete", .n, length(important_pairs_complete[[.n]]), "pairs.rds", sep = "_"))
+    gene_set_coordinates$complete[[.n]] <- {
       x <- complete_template
-      x[coords_of_pairs(x, important_pairs_complete[[.n]])] <- T
-      x} %>% cacheR(str_c("gene_set_coordinates_complete", .n, 
-                          l(important_pairs_complete[[.n]]), "pairs", sep = "_"), 
-                    .fpath)}
+      x[coords_of_pairs(x, important_pairs_complete[[.n]])] <- TRUE
+      x}}
   ## ---- gene pair set stats ----
 
-  .fpath1 <- file.path(cache_filepath, str_c(.dm, "_gene_set_coordinates"))
-  .fpath2 <- file.path(cache_filepath, str_c(.dm, "_gene_pair_set_stats"))
-  mkdir(.fpath2)
+  .fpath1 <- file.path(cache_filepath, str_c("23Q2", "_gene_set_coordinates"))
+  .fpath2 <- file.path(cache_filepath, str_c("23Q2", "_gene_pair_set_stats"))
+  dir.create(.fpath2, recursive = TRUE, showWarnings = FALSE)
 
   gene_pair_set_stats <- list()
 
@@ -1898,22 +1601,22 @@ if (.dm == "23Q2" & F) {
     .set_size <- paralog_pairs[[.n]][, .N]
     for (.s in c("default", "complete"
     )) {
+      # Former cache: file.path(.fpath2, str_c("gene_pair_set_stats", .s, .n, sep = "_") |> paste0(".rds"))
       gene_pair_set_stats[[str_c(.s, "_", .n)]] <- {
-        x <- readRDS(file.path(.fpath1, str_c(
-          "gene_set_coordinates", .s, "paralogs", .n, .set_size, "pairs.rds", sep = "_")))
+        x <- gene_set_coordinates[[str_c(.s, "_paralogs")]][[.n]]
         
         data.table(gene_space = .s, 
                    nrow = nrow(x), 
                    ncol = ncol(x), 
                    gene_pair_set = .n, 
                    gene_pair_set_size = .set_size, 
-                   hits = sum(x, na.rm = T))} %>% 
-        cacheR(str_c("gene_pair_set_stats", .s, .n, sep = "_"), .fpath2)
+                   hits = sum(x, na.rm = TRUE))}
       
       
       if (.s == "complete") {
         .set_size <- paralog_pairs[[.n]][, .N]
         
+        # Former cache: file.path(.fpath2, str_c("gene_pair_set_stats", "dynamic_range_combinations", .n, sep = "_") |> paste0(".rds"))
         gene_pair_set_stats[[str_c("dynamic_range_combinations", .n)]] <- 
           
           sapply(dynamic_range_combinations[, id], 
@@ -1926,9 +1629,7 @@ if (.dm == "23Q2" & F) {
                        ncol = ncol(x2), 
                        gene_pair_set = .n, 
                        gene_pair_set_size = .set_size, 
-                       hits = sum(x2, na.rm = T))}, simplify = F) %>% rbindlist() %>% 
-            cacheR(str_c("gene_pair_set_stats", "dynamic_range_combinations", .n, sep = "_"), 
-                   .fpath2)}
+                       hits = sum(x2, na.rm = TRUE))}, simplify = FALSE) %>% rbindlist()}
     }}
 
   # Important pairs default
@@ -1937,18 +1638,17 @@ if (.dm == "23Q2" & F) {
 
   for (.n in names(important_pairs_default)) {
     message(.s, ", ", .n)
-    .set_size <- l(important_pairs_default[[.n]])
+    .set_size <- length(important_pairs_default[[.n]])
+    # Former cache: file.path(.fpath2, str_c("gene_pair_set_stats", .s, .n, sep = "_") |> paste0(".rds"))
     gene_pair_set_stats[[str_c(.s, "_", .n)]] <- {
-      x <- readRDS(file.path(.fpath1, str_c("gene_set_coordinates", .s, .n, 
-                                            .set_size, "pairs.rds", sep = "_")))
+      x <- gene_set_coordinates$default[[.n]]
       
       data.table(gene_space = .s, 
                  nrow = nrow(x), 
                  ncol = ncol(x), 
                  gene_pair_set = .n, 
                  gene_pair_set_size = .set_size, 
-                 hits = sum(x, na.rm = T))} %>% 
-      cacheR(str_c("gene_pair_set_stats", .s, .n, sep = "_"), .fpath2)
+                 hits = sum(x, na.rm = TRUE))}
     }
 
   # Important pairs complete
@@ -1957,18 +1657,17 @@ if (.dm == "23Q2" & F) {
 
   for (.n in names(important_pairs_complete)) {
     message(.s, ", ", .n)  
-    .set_size <- l(important_pairs_complete[[.n]])
+    .set_size <- length(important_pairs_complete[[.n]])
+    # Former cache: file.path(.fpath2, str_c("gene_pair_set_stats", .s, .n, sep = "_") |> paste0(".rds"))
     gene_pair_set_stats[[str_c(.s, "_", .n)]] <- {
-      x <- readRDS(file.path(.fpath1, str_c("gene_set_coordinates", .s, .n, 
-                                            .set_size, "pairs.rds", sep = "_")))
+      x <- gene_set_coordinates$complete[[.n]]
       
       data.table(gene_space = .s, 
                  nrow = nrow(x), 
                  ncol = ncol(x), 
                  gene_pair_set = .n, 
                  gene_pair_set_size = .set_size, 
-                 hits = sum(x, na.rm = T))} %>% 
-      cacheR(str_c("gene_pair_set_stats", .s, .n, sep = "_"), .fpath2)}
+                 hits = sum(x, na.rm = TRUE))}}
 
   gene_pair_set_stats <- gene_pair_set_stats %>% rbindlist()
 
@@ -1986,25 +1685,25 @@ if (.dm == "23Q2" & F) {
 
 # toggle to switch on after the matrices are computed. 
 # Initiates the collection of top predictions
-.pred <- F
 
-.pcc_bacon <- BaCoN_pipeline(
-  expression_matrix = gene_expression, 
-  effect_matrix = chronos, 
-  cache_path = file.path(cache, 
-                         str_c(.dm, "_default_CvE_PCC_BaCoN_0.05")))
+.prediction <- BufferingPrediction(gene_expression, chronos) |>
+  correlate() |>
+  BaCoN()
+
+.pcc_bacon <- list(correlation_matrix = correlations(.prediction),
+                   bacon_matrix = bacon_scores(.prediction))
 
 
-if (.pred) {
+
   evaluation_routine(
     .pcc_bacon, 
     instructions = list(
       list(mat = "correlation_matrix", ref = "correlation_matrix", pairs = 10000), 
       list(mat = "bacon_matrix", ref = "correlation_matrix", 
            add = "sample_scores", pairs = 10000)) %>% 
-      setNames(str_c(.dm, c("_default_CvE_PCC", 
+      setNames(str_c("23Q2", c("_default_CvE_PCC", 
                             "_default_CvE_PCC_BaCoN_0.05"))))
-}
+
 
 
 CvE_PCC <- .pcc_bacon$correlation_matrix
@@ -2012,43 +1711,48 @@ CvE_BaCoN <- .pcc_bacon$bacon_matrix
 
 ## ---- combat ----
 
-if (F) {
+if (TRUE) {
   for (.m in combat_methods) {
     message(str_c("exp", .m, "chr", .m, sep = "_"))
     
-    .pcc_bacon <- BaCoN_pipeline(
-      expression_matrix = combat_correction(gene_expression, .m), 
-      effect_matrix = combat_correction(chronos, .m), 
-      cache_path = file.path(
-        large_cache, 
-        str_c(.dm, "_ComBat"), 
-        str_c(.dm, "default_CvE_PCC_BaCoN_0.05_ComBat_exp", .m, "chr", .m, sep = "_")))
+    .prediction <- BufferingPrediction(gene_expression, chronos,
+                                       cell_line_metadata = covariates,
+                                       gene_metadata = gene_database) |>
+      combat(method = .m, axis = if (.m %in% c("lineage", "growthpattern")) {
+        "cell_lines"
+      } else {
+        "genes"
+      }) |>
+      correlate() |>
+      BaCoN()
+
+    .pcc_bacon <- list(correlation_matrix = correlations(.prediction),
+                       bacon_matrix = bacon_scores(.prediction))
     
-    if (.pred) {
+
       evaluation_routine(
         c(.pcc_bacon, list(ref = CvE_PCC)), 
         instructions = list(list(mat = "correlation_matrix", 
                                  ref = "ref", pairs = 10000), 
                             list(mat = "bacon_matrix", ref = "ref", 
                                  add = "sample_scores", pairs = 10000)) %>% 
-          setNames(str_c(.dm, c("default_CvE_PCC", "default_CvE_PCC_BaCoN_0.05"), 
+          setNames(str_c("23Q2", c("default_CvE_PCC", "default_CvE_PCC_BaCoN_0.05"), 
                          "ComBat_exp", .m, "chr", .m, sep = "_")))
-    }}}
+    }}
 
 ## ---- whitening ----
 
-if (T) {
   for (.m in methods_whiten) {
     message(.m)
-    .pcc_bacon <- BaCoN_pipeline(
-      expression_matrix = t(whitening::whiten(t(gene_expression), method = .m)), 
-      effect_matrix = t(whitening::whiten(t(chronos), method = .m)), 
-      cache_path = file.path(large_cache, 
-                             str_c(.dm, "_whitening"), 
-                             str_c(.dm, "_default_CvE_PCC_BaCoN_0.05_whitening_", .m)))
+    .prediction <- BufferingPrediction(gene_expression, chronos) |>
+      whiten_input(method = .m) |>
+      correlate() |>
+      BaCoN()
+
+    .pcc_bacon <- list(correlation_matrix = correlations(.prediction),
+                       bacon_matrix = bacon_scores(.prediction))
     
-    if (.pred) {
-      
+     
       evaluation_routine(
         c(.pcc_bacon, list(ref = CvE_PCC)), 
         instructions = list(
@@ -2056,19 +1760,20 @@ if (T) {
                add = list("sample_scores"), pairs = 10000), 
           list(mat = "bacon_matrix", ref = "ref", 
                add = "sample_scores", pairs = 10000)) %>% 
-          setNames(str_c(.dm, c("default_CvE_PCC", "default_CvE_PCC_BaCoN_0.05"), 
+          setNames(str_c("23Q2", c("default_CvE_PCC", "default_CvE_PCC_BaCoN_0.05"), 
                          "whitening", .m, sep = "_")))
-    }}}
+    }
 
 ## ---- Spearman correlation ----
 
-if (T) {
-  .pcc_bacon <- BaCoN_pipeline(
-    expression_matrix = gene_expression, 
-    effect_matrix = chronos, 
-    cor_method = "spearman", 
-    cache_path = file.path(large_cache, str_c(.dm, "_default_CvE_SCC_BaCoN_0.05")))
-  if (.pred) {
+
+  .prediction <- BufferingPrediction(gene_expression, chronos) |>
+    correlate(method = "spearman") |>
+    BaCoN()
+
+  .pcc_bacon <- list(correlation_matrix = correlations(.prediction),
+                     bacon_matrix = bacon_scores(.prediction))
+
     
     evaluation_routine(
       c(.pcc_bacon, list(ref = CvE_PCC)), 
@@ -2076,50 +1781,48 @@ if (T) {
                                add = "sample_scores", pairs = 10000), 
                           list(mat = "bacon_matrix", ref = "ref", 
                                add = "sample_scores", pairs = 10000)) %>% 
-        setNames(str_c(.dm, c("_default_CvE_SCC", "_default_CvE_SCC_BaCoN_0.05"))))
-  }}
+        setNames(str_c("23Q2", c("_default_CvE_SCC", "_default_CvE_SCC_BaCoN_0.05"))))
 
 ## ---- Other correction factors ----
 
-if (F & .dm == "23Q2") {
+if (FALSE & "23Q2" == "23Q2") {
   for (.i in c(0, 0.001, 0.005, 0.01, 0.025, 0.075, 0.1, 0.125, 0.15)) {
-    .pcc_bacon <- BaCoN_pipeline(
-      expression_matrix = gene_expression, 
-      effect_matrix = chronos, 
-      bacon_correction_factor = .i, 
-      cache_path = file.path(reviewer_response_fpath, 
-                             str_c(.dm, "_other_correction_factors"), 
-                             str_c(.dm, "_default_CvE_PCC_BaCoN_", .i)))
+    .prediction <- BufferingPrediction(gene_expression, chronos) |>
+      correlate() |>
+      BaCoN(cf = .i)
+
+    .pcc_bacon <- list(correlation_matrix = correlations(.prediction),
+                       bacon_matrix = bacon_scores(.prediction))
     if (.pred) {
       evaluation_routine(
         .pcc_bacon, 
         instructions = list(
           list(mat = "bacon_matrix", ref = "correlation_matrix")) %>% 
-          setNames(str_c(.dm, "default_CvE_PCC_BaCoN", .i, sep = "_")))
+          setNames(str_c("23Q2", "default_CvE_PCC_BaCoN", .i, sep = "_")))
     }
   }
 }
 
-if (F) {
+if (TRUE) {
   ## ---- random cell-line subsampling ----
 
-  .fpath <- file.path(large_cache, str_c(.dm, "_random_cell_line_subsets"))
-  mkdir(.fpath)
-  .pred <- T
+  .fpath <- file.path(large_cache, str_c("23Q2", "_random_cell_line_subsets"))
+  dir.create(.fpath, recursive = TRUE, showWarnings = FALSE)
+  .pred <- TRUE
 
   for (.ss in names(cl_subsets$random)) {
     #Sys.sleep(20)
     message(.ss)
     .subset <- cl_subsets$random[[.ss]]
-    .n <- str_c(.dm, .ss, "default_CvE", sep = "_")
+    .n <- str_c("23Q2", .ss, "default_CvE", sep = "_")
     
-    if (F) {
-      .pcc_bacon <- BaCoN_pipeline(
-        expression_matrix = gene_expression[.subset,], 
-        effect_matrix = chronos[.subset,], 
-        cache_path = file.path(.fpath, 
-                               "PCC_and_PCC_BaCoN", 
-                               str_c(.n, "PCC_BaCoN_0.05", sep = "_")))
+    if (TRUE) {
+      .prediction <- BufferingPrediction(gene_expression[.subset,], chronos[.subset,]) |>
+        correlate() |>
+        BaCoN()
+
+      .pcc_bacon <- list(correlation_matrix = correlations(.prediction),
+                         bacon_matrix = bacon_scores(.prediction))
       
       if (.pred) {
         .pcc_reference <- .pcc_bacon$correlation_matrix
@@ -2131,15 +1834,21 @@ if (F) {
             setNames(str_c(.n, "_PCC", c("", "_BaCoN_0.05"))))}}
     
     # ComBat
-    if (F) {
+    if (TRUE) {
       for (.m in combat_methods) {
-        .pcc_bacon <- BaCoN_pipeline(
-          expression_matrix = combat_correction(gene_expression[.subset,], .m), 
-          effect_matrix = combat_correction(chronos[.subset,], .m), 
-          cache_path = file.path(
-            .fpath, 
-            str_c("ComBat", .m, "PCC_and_PCC_BaCoN", sep = "_"), 
-            str_c(.n, "PCC_BaCoN_0.05_ComBat", "exp", .m, "chr", .m, sep = "_")))
+        .prediction <- BufferingPrediction(gene_expression[.subset,], chronos[.subset,],
+                                           cell_line_metadata = covariates,
+                                           gene_metadata = gene_database) |>
+          combat(method = .m, axis = if (.m %in% c("lineage", "growthpattern")) {
+            "cell_lines"
+          } else {
+            "genes"
+          }) |>
+          correlate() |>
+          BaCoN()
+
+        .pcc_bacon <- list(correlation_matrix = correlations(.prediction),
+                           bacon_matrix = bacon_scores(.prediction))
         
         if (.pred) {
           evaluation_routine(
@@ -2151,15 +1860,16 @@ if (F) {
     
     # Cholesky whitening
     
-    if (F) {
+    if (TRUE) {
       .m <- "Cholesky"
       
-      .pcc_bacon <- BaCoN_pipeline(
-        expression_matrix = t(whitening::whiten(t(gene_expression[.subset,]), method = .m)), 
-        effect_matrix = t(whitening::whiten(t(chronos[.subset,]), method = .m)), 
-        cache_path = file.path(.fpath, 
-                               str_c("whitening_", .m, "_PCC_and_PCC_BaCoN"), 
-                               str_c(.n, "PCC_BaCoN_0.05_whitening", .m, sep = "_")))
+      .prediction <- BufferingPrediction(gene_expression[.subset,], chronos[.subset,]) |>
+        whiten_input(method = .m) |>
+        correlate() |>
+        BaCoN()
+
+      .pcc_bacon <- list(correlation_matrix = correlations(.prediction),
+                         bacon_matrix = bacon_scores(.prediction))
       if (.pred) {
         
         evaluation_routine(
@@ -2171,30 +1881,29 @@ if (F) {
     
     ## ---- linear regression finalization random subsets ----
     
-    if (F) { # requires the linreg cache files with random subsets to be computed. 
+    if (TRUE) { # requires the linreg cache files with random subsets to be computed. 
+      # Former cache: file.path(linreg_filepath, "random_cl_subsets_eff1_exp2.lineage", paste0(str_c("23Q2", "default_CvE_linreg_matrix", "eff1_exp2.lineage", .ss, sep = "_"), ".rds"))
       linreg_array <- build_lm_matrix(
         rownames = expression_genes, 
         colnames = chronos_genes, 
         files_needed = chunk_definition[set == "default", name], 
         filepath = file.path(linreg_filepath, 
-                             str_c("random_cl_subsets_", "eff1_exp2.lineage"), .ss)) %>% 
-        cacheR(str_c(.dm, "default_CvE_linreg_matrix", "eff1_exp2.lineage", .ss, sep = "_"), 
-               file.path(linreg_filepath, str_c("random_cl_subsets_", "eff1_exp2.lineage")))
+                             str_c("random_cl_subsets_", "eff1_exp2.lineage"), .ss))
       
       if (.pred) {
         list(linreg_matrix = linreg_array, ref = CvE_PCC) %>% 
           evaluation_routine(instructions = list(list(mat = "linreg_matrix", ref = "ref"#, add = "sample_scores"
           )) %>% 
-            setNames(str_c(.dm, .ss, "default_CvE_linreg", "eff1_exp2.lineage", sep = "_")))
+            setNames(str_c("23Q2", .ss, "default_CvE_linreg", "eff1_exp2.lineage", sep = "_")))
       }}}
   ## ---- dynamic gene range ----
 
+  # Former cache: file.path(large_cache, "23Q2_complete_CvE_PCC.rds")
   CvE_PCC_complete <- cor(
     gene_expression_complete[cl_subset_default,], 
-    chronos_complete[cl_subset_default,], use = pco) %>% 
-    cacheR(str_c(.dm, "_complete_CvE_PCC"), large_cache)
+    chronos_complete[cl_subset_default,], use = pco)
 
-  .pred <- F
+  .pred <- FALSE
 
   ids_to_do <- dynamic_range_combinations[, .I]
 
@@ -2206,24 +1915,27 @@ if (F) {
     
   # dynamic gene range PCC + BaCoN
     
-    if (T) {
-      .pcc_bacon <- BaCoN_pipeline(
-        expression_matrix = gene_expression_complete[cl_subset_default,exp_goi], 
-        effect_matrix = chronos_complete[cl_subset_default,chr_goi], 
-        cache_path = file.path(large_cache, 
-                               str_c(.dm, "_dynamic_gene_space_PCC_BaCoN"), 
-                               str_c(.dm, .id, "CvE_PCC_BaCoN_0.05", sep = "_")))
+    if (TRUE) {
+      .prediction <- BufferingPrediction(
+        gene_expression_complete[cl_subset_default,exp_goi],
+        chronos_complete[cl_subset_default,chr_goi],
+        match_fitness_genes = FALSE) |>
+        correlate() |>
+        BaCoN()
+
+      .pcc_bacon <- list(correlation_matrix = correlations(.prediction),
+                         bacon_matrix = bacon_scores(.prediction))
       
       if (.pred) {
         evaluation_routine(
           c(.pcc_bacon, list(ref = CvE_PCC_complete[exp_goi,chr_goi])), 
           instructions = list(list(mat = "correlation_matrix", pairs = 1500), 
                               list(mat = "bacon_matrix", ref = "ref", pairs = 1500)) %>% 
-            setNames(str_c(.dm, .id, "CvE", c("PCC", "PCC_BaCoN_0.05"), sep = "_")))}}
+            setNames(str_c("23Q2", .id, "CvE", c("PCC", "PCC_BaCoN_0.05"), sep = "_")))}}
     
     # dynamic gene space Cholesky PCC + BaCoN
     
-    if (T) {
+    if (TRUE) {
       
       .m <- "Cholesky"
       
@@ -2232,32 +1944,40 @@ if (F) {
       if (dynamic_range_combinations[.i, chr_th != 1.5]) {
         # chronos threshold 12 does not work for whitening -> matrix too small!
         
-        .pcc_bacon <- BaCoN_pipeline(
-          expression_matrix = t(whiten(t(gene_expression_complete[cl_subset_default,exp_goi]), method = .m)), 
-          effect_matrix = t(whiten(t(chronos_complete[cl_subset_default,chr_goi]), method = .m)), 
-          cache_path = file.path(large_cache, 
-                                 str_c(.dm, "_dynamic_gene_space_whitening_", .m, "_PCC_BaCoN"), 
-                                 str_c(.dm, "_", .id, "_CvE_PCC_BaCoN_0.05_whitening_", .m)))
+        .prediction <- BufferingPrediction(
+          gene_expression_complete[cl_subset_default,exp_goi],
+          chronos_complete[cl_subset_default,chr_goi],
+          match_fitness_genes = FALSE) |>
+          whiten_input(method = .m) |>
+          correlate() |>
+          BaCoN()
+
+        .pcc_bacon <- list(correlation_matrix = correlations(.prediction),
+                           bacon_matrix = bacon_scores(.prediction))
         
         if (.pred) {
           evaluation_routine(
             c(.pcc_bacon, list(ref = CvE_PCC_complete[exp_goi,chr_goi])), 
             instructions = list(list(mat = "correlation_matrix", ref = "ref", pairs = 1500), 
                                 list(mat = "bacon_matrix", ref = "ref", pairs = 1500)) %>% 
-              setNames(str_c(.dm, .id, "CvE", c("PCC", 
+              setNames(str_c("23Q2", .id, "CvE", c("PCC", 
                 "PCC_BaCoN_0.05"), "whitening", .m, sep = "_")))}}}
     
     # dynamic gene space, ComBat
     
-    if (T) {
+    if (TRUE) {
       for (.m in c("lineage", "chromosome", "chromosome_arm")) {
-        .pcc_bacon <- BaCoN_pipeline(
-          expression_matrix = combat_correction(gene_expression_complete[cl_subset_default,exp_goi], method = .m), 
-          effect_matrix = combat_correction(chronos_complete[cl_subset_default,chr_goi], method = .m), 
-          cache_path = file.path(
-            large_cache, 
-            str_c(.dm, "_dynamic_gene_space_ComBat.", .m, "_PCC_BaCoN"), 
-            str_c(.dm, "_", .id, "_CvE_PCC_BaCoN_0.05_ComBat.", .m)))
+        .prediction <- BufferingPrediction(
+          gene_expression_complete[cl_subset_default,exp_goi],
+          chronos_complete[cl_subset_default,chr_goi],
+          cell_line_metadata = covariates, gene_metadata = gene_database,
+          match_fitness_genes = FALSE) |>
+          combat(method = .m, axis = if (.m == "lineage") "cell_lines" else "genes") |>
+          correlate() |>
+          BaCoN()
+
+        .pcc_bacon <- list(correlation_matrix = correlations(.prediction),
+                           bacon_matrix = bacon_scores(.prediction))
         
         if (.pred) {
           
@@ -2265,7 +1985,7 @@ if (F) {
             c(.pcc_bacon, list(ref = CvE_PCC_complete[exp_goi,chr_goi])), 
             instructions = list(list(mat = "correlation_matrix", ref = "ref", pairs = 1500), 
                                 list(mat = "bacon_matrix", ref = "ref", pairs = 1500)) %>% 
-              setNames(str_c(.dm, "_", .id, "_CvE_PCC", c("", "_BaCoN_0.05"), "_ComBat_", .m)))}
+              setNames(str_c("23Q2", "_", .id, "_CvE_PCC", c("", "_BaCoN_0.05"), "_ComBat_", .m)))}
       }}}
     
   # dynamic gene range linreg
@@ -2274,13 +1994,13 @@ if (F) {
   # which is then subsetted along the different levels of chronos and expression 
   # gene set filtering. 
 
-  if (T) {
+  if (TRUE) {
     lm_matrix_lineage_complete <- build_lm_matrix(
       rownames = colnames(gene_expression_complete), 
       colnames = colnames(chronos_complete), 
       files_needed = chunk_definition[, name], 
       filepath = file.path(large_cache, 
-                           str_c(.dm, "_linear_regression_new_and_clean"), 
+                           str_c("23Q2", "_linear_regression_new_and_clean"), 
                            "eff1_exp2.lineage"))
     
     for (.i in 1:dynamic_range_combinations[, .N]
@@ -2295,18 +2015,19 @@ if (F) {
           list(linreg_matrix = lm_matrix_lineage_complete[exp_goi,chr_goi], 
                ref = CvE_PCC_complete[exp_goi,chr_goi]), 
           instructions = list(list(mat = "linreg_matrix", ref = "ref", pairs = 1500)) %>% 
-            setNames(str_c(.dm, .id, "CvE_linreg", "eff1_exp2.lineage", sep = "_")))
+            setNames(str_c("23Q2", .id, "CvE_linreg", "eff1_exp2.lineage", sep = "_")))
         }}}
 }
 
 # Linear regression
-if (F & .dm == "23Q2") {
+if (FALSE & "23Q2" == "23Q2") {
   ## ---- R/0_generate_linreg_cache_instructions.R ----
 
   # generate cache instructions
 
+  lm_instructions <- list()
   for (.tag in linreg_models[, tag]) {
-    .fpath <- file.path(lm_instructions_fpath, .tag); mkdir(.fpath)
+    .fpath <- file.path(lm_instructions_fpath, .tag)
     
     for (.cn in chunk_definition[set == "default", name]) {
       
@@ -2315,16 +2036,16 @@ if (F & .dm == "23Q2") {
       .cl <- cl_subset_default
       .to_skip <- unexpressed_genes
       
-      list(
+      # Former cache: file.path(.fpath, paste0(.fname, ".rds"))
+      lm_instructions[[file.path(.fpath, paste0(.fname, ".rds"))]] <- list(
         chunk_name = .cn, 
         genes_to_skip = .to_skip, 
         cell_lines = .cl, 
-        to_compute = T, 
+        to_compute = TRUE, 
         lm_tag = .tag, 
         lm_formula = linreg_models[tag == .tag, formula], 
         expression_genes = chunk_definition[name == .cn, unlist(exp_genes)], 
-        chronos_genes = chunk_definition[name == .cn, unlist(chr_genes)]) %>%
-        cacheR(.fname, .fpath, F)
+        chronos_genes = chunk_definition[name == .cn, unlist(chr_genes)])
     }
     
     # for lineage, we need the entire gene space
@@ -2333,28 +2054,28 @@ if (F & .dm == "23Q2") {
       for (.cn in chunk_definition[, name]) {
         
         .fname <- str_c("lm_cache_instructions", .tag, .cn, sep = "_")
-        list(
+        # Former cache: file.path(.fpath, paste0(.fname, ".rds"))
+        lm_instructions[[file.path(.fpath, paste0(.fname, ".rds"))]] <- list(
           chunk_name = .cn, 
           genes_to_skip = unexpressed_genes, 
           cell_lines = cl_subset_default, 
-          to_compute = T, 
+          to_compute = TRUE, 
           lm_tag = .tag, 
           lm_formula = linreg_models[tag == .tag, formula], 
           expression_genes = chunk_definition[name == .cn, unlist(exp_genes)], 
-          chronos_genes = chunk_definition[name == .cn, unlist(chr_genes)]) %>%
-          cacheR(.fname, .fpath, F)
+          chronos_genes = chunk_definition[name == .cn, unlist(chr_genes)])
       }}}
 
   # generate cache instructions for random cell line subsets:
 
   .tag <- "eff1_exp2.lineage"
 
-  .pb <- progbar(l(cl_subsets$random))
+  .pb <- progbar(length(cl_subsets$random))
 
   for (.n in names(cl_subsets$random)) {
     .pb$tick()
     .fpath <- file.path(lm_instructions_fpath, 
-                        str_c("random_cl_subsets", .tag, sep = "_"), .n); mkdir(.fpath)
+                        str_c("random_cl_subsets", .tag, sep = "_"), .n)
     
     for (.cn in chunk_definition[set == "default", name]) {
       
@@ -2364,31 +2085,30 @@ if (F & .dm == "23Q2") {
       .chr_genes <- chunk_definition[name == .cn, unlist(chr_genes)]
       .subset <- cl_subsets$random[[.n]]
       
-      if (!file.exists(file.path(.fpath, str_c(.fname, ".rds")))) {
-        .pcc_m <- cor(gene_expression_complete[.subset,.exp_genes], 
+      .pcc_m <- cor(gene_expression_complete[.subset,.exp_genes], 
                       chronos_complete[.subset,.chr_genes])
         
-        list(
+      # Former cache: file.path(.fpath, paste0(.fname, ".rds"))
+      lm_instructions[[file.path(.fpath, paste0(.fname, ".rds"))]] <- list(
           chunk_name = .cn, 
           genes_to_skip = unexpressed_genes, 
           cell_lines = cl_subsets$random[[.n]], 
-          to_compute = as.vector(.pcc_m >= mean(.pcc_m, na.rm = T) + 1 * sd(.pcc_m, na.rm = T)), 
+          to_compute = as.vector(.pcc_m >= mean(.pcc_m, na.rm = TRUE) + 1 * sd(.pcc_m, na.rm = TRUE)), 
           lm_tag = .tag, 
           lm_formula = linreg_models[tag == .tag, formula], 
           expression_genes = .exp_genes, 
-          chronos_genes = .chr_genes) %>%
-          cacheR(.fname, .fpath, F)
-      }}}
+          chronos_genes = .chr_genes)
+      }}
   ## ---- R/1_linear_regression_computation.R ----
   ## ---- linear regression computation ----
 
-  .pred <- F
+  .pred <- FALSE
 
-  if (F) {
+  if (TRUE) {
     for (.tag in linreg_models[, tag]) {
       
       .fpath <- file.path(linreg_filepath, .tag)
-      mkdir(.fpath)
+      dir.create(.fpath, recursive = TRUE, showWarnings = FALSE)
       for (n_jobs in 1) {
         job({
           .shuffled_chunks <- chunk_definition[set == "default"][sample(1:.N)]
@@ -2441,28 +2161,28 @@ if (F & .dm == "23Q2") {
   if (.pred) {
     for (.tag in linreg_models[, tag]) {
       message(.tag)
+      # Former cache: file.path(linreg_filepath, paste0("23Q2_default_CvE_linreg_matrix_", .tag, ".rds"))
       linreg_array <- build_lm_matrix(
         rownames = expression_genes, 
         colnames = chronos_genes, 
         files_needed = chunk_definition[set == "default", name], 
-        filepath = file.path(linreg_filepath, .tag)) %>% 
-        cacheR(str_c(.dm, "_default_CvE_linreg_matrix_", .tag), linreg_filepath)
+        filepath = file.path(linreg_filepath, .tag))
       
       list(linreg_matrix = linreg_array, ref = CvE_PCC) %>% 
         evaluation_routine(
           instructions = list(list(mat = "linreg_matrix", ref = "ref")) %>% 
-            setNames(str_c(.dm, "_default_CvE_linreg_", .tag)))
+            setNames(str_c("23Q2", "_default_CvE_linreg_", .tag)))
     }}
 
 
   ## ---- linear regression computation random subsets ----
 
-  if (F) {
+  if (FALSE) {
     for (.ss in names(cl_subsets$random)) {
       message(.ss)
       .fpath <- file.path(linreg_filepath, 
                           str_c("random_cl_subsets_", "eff1_exp2.lineage"), .n)
-      mkdir(.fpath)
+      dir.create(.fpath, recursive = TRUE, showWarnings = FALSE)
       
       for (n_jobs in 1) {
         job({
@@ -2497,7 +2217,7 @@ if (F & .dm == "23Q2") {
     }}
 
   linreg_models[, .(tag, cache_files = sapply(
-    tag, \(.tag) {l(list.files(file.path(linreg_filepath, .tag)))}))]
+    tag, \(.tag) {length(list.files(file.path(linreg_filepath, .tag)))}))]
 }
 ```
 
@@ -2507,8 +2227,8 @@ if (F & .dm == "23Q2") {
 .tag <- linreg_models[2, tag]
 
 .fpath <- file.path(cache, 
-                    str_c(.dm, "_random_subsets_linear_regression_", .tag))
-mkdir(.fpath)
+                    str_c("23Q2", "_random_subsets_linear_regression_", .tag))
+dir.create(.fpath, recursive = TRUE, showWarnings = FALSE)
 
 # Start jobs
 
@@ -2545,8 +2265,8 @@ for (.ss in names(cl_subsets$random)) {
       .chunk_definition = chunk_definition[set == "full"][sample(1:.N)], 
       .cl_set = cl_subsets$random[[.ss]], .tag = tag), 
     .tag = tag, 
-    .coords_to_compute = .pcc_m >= (mean(.pcc_m, na.rm = T) + 
-                                      sd(.pcc_m, na.rm = T)), 
+    .coords_to_compute = .pcc_m >= (mean(.pcc_m, na.rm = TRUE) + 
+                                      sd(.pcc_m, na.rm = TRUE)), 
     .fpath = file.path(
       cache2, 
       "linear_regression_random_subsets_eff1_exp2.lineage_z_score_th_1",  
@@ -2669,7 +2389,7 @@ results$IDs_23Q2$random_cell_line_subsets <- c(
   sapply(names(.n), \(.) {
     data.table(id = str_c("23Q2", names(cl_subsets$random), 
                           "default_CvE", ., sep = "_"), 
-               name = .n[[.]])}, simplify = F), 
+               name = .n[[.]])}, simplify = FALSE), 
   list(data.table(id = str_c("23Q2", "default_CvE", names(.n), sep = "_"), 
                   name = .n))) %>% rbindlist()
 
@@ -2692,14 +2412,14 @@ results$IDs_23Q2$dynamic_gene_space <- sapply(
   \(.) {data.table(
     id = str_c("23Q2", 
                dynamic_range_combinations[, unique(id)], "CvE", ., sep = "_"), 
-    name = .n[[.]])}, simplify = F) %>% 
+    name = .n[[.]])}, simplify = FALSE) %>% 
   rbindlist()
 
 results$IDs_23Q2$other_correction_factors <- sapply(
   c(0, 0.001, 0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.125, 0.15), 
   \(.cf) {data.table(
     id = str_c("23Q2_default_CvE_PCC_BaCoN_", .cf), 
-    name = str_c("PCC + BaCoN (correction factor ", .cf, ")"))}, simplify = F) %>% 
+    name = str_c("PCC + BaCoN (correction factor ", .cf, ")"))}, simplify = FALSE) %>% 
   rbindlist()
 
 .n <- c("default_CvE_PCC" = "Chronos ~ Expression", 
@@ -2761,7 +2481,7 @@ for (.dmv in dm_versions_to_include) {
   message(.dmv)
   .fpaths <- sapply(c("predictions", "matrix_stats"), 
                     \(.) {file.path(cache, str_c(.dmv, "_results"), .)}, 
-                    simplify = F)
+                    simplify = FALSE)
   
   .ids <- gsub("_predictions.rds$", "", list.files(.fpaths$predictions))
   .info <- data.table(id = .ids)
@@ -2808,25 +2528,25 @@ for (.dmv in dm_versions_to_include) {
       readRDS(file.path(.fpaths$matrix_stats, .))))}) %>% 
     Reduce(bind_rows, .)
   
-  .pb <- progbar(l(list.files(.fpaths$predictions)))
+  .pb <- progbar(length(list.files(.fpaths$predictions)))
   
   .all_preds <- list.files(.fpaths$predictions) %>% 
-    grep("dynamic", ., value = T, invert = T) %>% 
+    grep("dynamic", ., value = TRUE, invert = TRUE) %>% 
     lapply(\(.) {
       .pb$tick()
       x <- readRDS(file.path(.fpaths$predictions, .))
       if ("pcc_reference" %in% names(x)) {
-        x <- x[order(score, pcc_reference, decreasing = T)]}
-      else {x <- x[order(score, decreasing = T)]}
+        x <- x[order(score, pcc_reference, decreasing = TRUE)]}
+      else {x <- x[order(score, decreasing = TRUE)]}
       x[, `:=`(id = gsub("_predictions.rds$", "", .), rank = 1:.N)]
       
       add_prediction_metadata(x)}) %>% Reduce(bind_rows, .)
   
   .everything <- .all_preds %>% 
-    merge(.info, by = "id", all.x = T, sort = F) %>% 
-    merge(.z_score_info, by = "id", all.x = T, sort = F) %>% 
-    merge(exp_gene_info, by = "expression_gene", all.x = T, sort = F) %>% 
-    merge(eff_gene_info, by = "effect_gene", all.x = T, sort = F)
+    merge(.info, by = "id", all.x = TRUE, sort = FALSE) %>% 
+    merge(.z_score_info, by = "id", all.x = TRUE, sort = FALSE) %>% 
+    merge(exp_gene_info, by = "expression_gene", all.x = TRUE, sort = FALSE) %>% 
+    merge(eff_gene_info, by = "effect_gene", all.x = TRUE, sort = FALSE)
   
   .everything[exp_chr_arm == eff_chr_arm, distance := abs(exp_pos - eff_pos)]
   .everything[, `:=`(
@@ -2878,9 +2598,9 @@ paralog_set_titles <- factor(c("ensembl" = "Ensembl",
                                         "Ito et al. SL", 
                                         "Thompson et al. SL"))
 
+# Former cache: file.path(cache, "23Q2_PCC_z_scores.rds")
 pcc_z_scores <- sapply(
-  0:3, \(.z) {mean(CvE_PCC, na.rm = T) + .z * sd(CvE_PCC, na.rm = T)}) %>% 
-  cacheR(str_c(.dm, "_PCC_z_scores"), cache)
+  0:3, \(.z) {mean(CvE_PCC, na.rm = TRUE) + .z * sd(CvE_PCC, na.rm = TRUE)})
 
 
 
@@ -2890,7 +2610,7 @@ diversity_index <- \(set1, set2, .i = 0.5) {
   if (base::length(set1) != base::length(set2)) {
     warning("Set size is not equal!")
   }
-  x <- cumsum(base::sort(table(c(set1, set2)), decreasing = T))
+  x <- cumsum(base::sort(table(c(set1, set2)), decreasing = TRUE))
   max_possible <- sum(base::length(set1), base::length(set2)) * .i
   return(base::length(x[which(x <= max_possible)]) / max_possible)}
 
@@ -2904,9 +2624,9 @@ prediction_FDR <- \(exp_gene_col,
                     save_col, 
                     proximity_col, 
                     coex_z_score = 3, 
-                    return_everything = F, 
-                    verbose = T, 
-                    show_progress = T) {
+                    return_everything = FALSE, 
+                    verbose = TRUE, 
+                    show_progress = TRUE) {
   
   if (verbose) {
     if (missing(TP_col)) {
@@ -2920,10 +2640,10 @@ prediction_FDR <- \(exp_gene_col,
   if (missing(proximity_col)) {warning("No proximity pairs provided.")} else {
     output[, FP_proximity := proximity_col]}
   
-  output[, FP := F]
+  output[, FP := FALSE]
   duplicated_effect_genes <- output[, unique(eff_genes[duplicated(eff_genes)])]
   
-  if (show_progress) {pb <- progbar(l(duplicated_effect_genes))}
+  if (show_progress) {pb <- progbar(length(duplicated_effect_genes))}
   
   for (.g in duplicated_effect_genes) {
     if (show_progress) {pb$tick()}
@@ -2931,20 +2651,20 @@ prediction_FDR <- \(exp_gene_col,
     .exp_genes_in_cluster <- output[.i, exp_genes]
     
     .coex_m <- coexpression_default_z[.exp_genes_in_cluster,.exp_genes_in_cluster]
-    .coex_m[lower.tri(.coex_m, diag = T)] <- NA
+    .coex_m[lower.tri(.coex_m, diag = TRUE)] <- NA
     
     .coex_m <- .coex_m >= coex_z_score
     
-    output[.i, FP := colSums(.coex_m, na.rm = T) != 0]
+    output[.i, FP := colSums(.coex_m, na.rm = TRUE) != 0]
   }
   
   output[, FP := FP | FP_proximity]
   
-  output[(save & FP), FP := F]
+  output[(save & FP), FP := FALSE]
   
   if (missing(TP_col)) {
-    output[, TP := F]
-    output[!(FP), TP := T]
+    output[, TP := FALSE]
+    output[!(FP), TP := TRUE]
   } else {
     output[, TP := TP_col]
   }
@@ -2962,8 +2682,8 @@ prediction_FDR <- \(exp_gene_col,
 
 prepare_predictions_for_plotting <- \(ids, predictions, top, 
                                       type = list("predictions"), 
-                                      include_FDR = T, 
-                                      verbose = T) {
+                                      include_FDR = TRUE, 
+                                      verbose = TRUE) {
   
   if (verbose) {
     if (!all(ids[, id] %in% predictions[, id])) {
@@ -3005,7 +2725,7 @@ prepare_predictions_for_plotting <- \(ids, predictions, top,
       n_ito = sum(ito), 
       n_thompson = sum(thompson), 
       n_self_addiction = sum(expression_gene == effect_gene), 
-      n_neighbors = sum(proximity, na.rm = T), 
+      n_neighbors = sum(proximity, na.rm = TRUE), 
       div_ind_0.5 = diversity_index(expression_gene, effect_gene, 0.5), 
       FDR = if (include_FDR) tail(FDR, 1) else NA_real_), 
       by = .(id, version, name, setup, datasets, pre_hoc, association, 
@@ -3019,14 +2739,14 @@ prepare_predictions_for_plotting <- \(ids, predictions, top,
       \(.id) {
         goi <- x[id == .id, intersect(unique(expression_gene), expression_genes)]
         cormat <- cor(gene_expression[cl_subset_default,goi], use = pco)
-        cormat[which(lower.tri(cormat, diag = T))] <- NA
-        xx <- data.table(which(!is.na(cormat), arr.ind = T), cormat[!is.na(cormat)])
+        cormat[which(lower.tri(cormat, diag = TRUE))] <- NA
+        xx <- data.table(which(!is.na(cormat), arr.ind = TRUE), cormat[!is.na(cormat)])
         xx <- xx[, .(gene1 = rownames(cormat)[row], 
                      gene2 = colnames(cormat)[col], coex = V2, 
-                     id = .id)]}, simplify = F) %>% 
+                     id = .id)]}, simplify = FALSE) %>% 
       rbindlist() %>% 
       merge(distinct(x[, .(id, name, version, setup, datasets, 
-                           pre_hoc, association, post_hoc)]), by = "id", all.x = T)
+                           pre_hoc, association, post_hoc)]), by = "id", all.x = TRUE)
   }
   
   if ("network" %in% type) {
@@ -3036,15 +2756,15 @@ prepare_predictions_for_plotting <- \(ids, predictions, top,
       set.seed(12345)
       
       .edges <- copy(x[id == .id, .(expression_gene, effect_gene, score)])
-      .g <- graph_from_data_frame(.edges, directed = F)
+      .g <- graph_from_data_frame(.edges, directed = FALSE)
       .layout <- layout_with_fr(.g)
       .nodes <- data.table(node = V(.g)$name, x = .layout[,1], y = .layout[,2])
       .edges <- .edges %>% 
-        merge(.nodes, by.x = c("effect_gene"), by.y = c("node"), all.x = T) %>% 
+        merge(.nodes, by.x = c("effect_gene"), by.y = c("node"), all.x = TRUE) %>% 
         merge(.nodes, by.x = c("expression_gene"), 
-              by.y = c("node"), all.x = T, suffixes = c("end", "")) %>%
+              by.y = c("node"), all.x = TRUE, suffixes = c("end", "")) %>%
         merge(x[id == .id], by = c("expression_gene", "effect_gene", "score"))
-      .edges}, simplify = F) %>% rbindlist()}
+      .edges}, simplify = FALSE) %>% rbindlist()}
   return(output)
 }
 
@@ -3063,7 +2783,7 @@ network_plt_theme <- \(.legend_pos = "bottom") {
 
 .x_axis.text.size <- 5
 
-coex_hist_theme <- \(.hide_y_axis = T) {
+coex_hist_theme <- \(.hide_y_axis = TRUE) {
   .t <- c(list(theme(strip.background = element_blank(), 
                      strip.text.y.right = element_blank())), 
           ifelse(.hide_y_axis, 
@@ -3076,8 +2796,8 @@ coex_hist_theme <- \(.hide_y_axis = T) {
 
 
 prepare_circos_data_from_predictions <- \(.data, 
-                                          .show_all_chromosomes = F, 
-                                          remove_unknown_chromosomes = T) {
+                                          .show_all_chromosomes = FALSE, 
+                                          remove_unknown_chromosomes = TRUE) {
   
   
   .chromosome_list <- c(1:22, "X", "Y")
@@ -3121,14 +2841,14 @@ prepare_circos_data_from_predictions <- \(.data,
                                gene = expression_gene)]
   
   .circos$labels <- distinct(bind_rows(.circos$links_1, .circos$links_2), 
-                             .keep_all = T)
+                             .keep_all = TRUE)
   return(.circos)
 }
 
 draw_circos_plot <- \(.data, lineinfo, .title = NA, 
-                      add_genomicIdeogram = T, 
-                      add_ideogram_coords = T, 
-                      add_labels = T, add_links = T) {
+                      add_genomicIdeogram = TRUE, 
+                      add_ideogram_coords = TRUE, 
+                      add_labels = TRUE, add_links = TRUE) {
   
   if (add_ideogram_coords) {
     .plttype <- c("axis", "labels")
@@ -3165,8 +2885,8 @@ draw_circos_plot <- \(.data, lineinfo, .title = NA,
 
 flag_coex <- \(exp_genes) {
   coex_m <- coexpression_default_z[exp_genes,exp_genes]
-  coex_m[lower.tri(coex_m, diag = T)] <- NA
-  return(colSums(coex_m >= 3, na.rm = T) != 0)
+  coex_m[lower.tri(coex_m, diag = TRUE)] <- NA
+  return(colSums(coex_m >= 3, na.rm = TRUE) != 0)
 }
 ## ---- R/2_generate_hq_set.R ----
 ## ---- generate hq set ----
@@ -3175,12 +2895,12 @@ flag_coex <- \(exp_genes) {
   results$IDs_23Q2$hq_set, 
   results$all_predictions_23Q2, 2000)$predictions[order(rank)]
 
-.d[, coexpressed := F][
+.d[, coexpressed := FALSE][
   effect_gene %in% unique(effect_gene[duplicated(effect_gene)]), 
   coexpressed := flag_coex(expression_gene), by = effect_gene]
 
 .d[coexpressed & (ensembl | ohnologs | anvar | anvar_standard | ito | gemini | 
-                    thompson | proximity == "self-addiction"), coexpressed := F]
+                    thompson | proximity == "self-addiction"), coexpressed := FALSE]
 
 for (.fdr in 0.5) {
   results[[str_c("hq_predictions_23Q2_fdr_", .fdr)]] <- .d[
@@ -3191,20 +2911,20 @@ for (.fdr in 0.5) {
 # Generate prediction set and export datasets
 
 ```{r, eval=FALSE}
-if (F) {
+if (FALSE) {
   ## ---- generate EV1 set ----
 
-  .fpath <- file.path(large_cache, str_c(.dm, "_EV1")); mkdir(.fpath)
+  .fpath <- file.path(large_cache, str_c("23Q2", "_EV1")); dir.create(.fpath, recursive = TRUE, showWarnings = FALSE)
 
+  # Former cache: file.path(large_cache, "23Q2_EV1", "23Q2_template.rds")
   template <- {
-    x <- data.table(expression_gene = rep(expression_genes, l(chronos_genes)),
-                    effect_gene = rep(chronos_genes, each = l(expression_genes)))
+    x <- data.table(expression_gene = rep(expression_genes, length(chronos_genes)),
+                    effect_gene = rep(chronos_genes, each = length(expression_genes)))
 
     x[, `:=`(ID = .I, sorted_pair = sort_gene_pairs(expression_gene, effect_gene))]
     x <- x %>% add_prediction_metadata()
     x[, `:=`(self_addiction = expression_gene == effect_gene,
-             neighbor = sorted_pair %in% important_pairs_default$proximity)]} %>%
-    cacheR(str_c(.dm, "_template"), file.path(large_cache, str_c(.dm, "_EV1")))
+             neighbor = sorted_pair %in% important_pairs_default$proximity)]}
 
   .i <- 5000
   .fdr_cutoff <- 1000000
@@ -3240,10 +2960,10 @@ if (F) {
   )
 
   EV1 <- cbind(template,
-               sapply(EV1, \(.n) {as.vector(readRDS(.n))}, simplify = F) %>% setDT)
+               sapply(EV1, \(.n) {as.vector(readRDS(.n))}, simplify = FALSE) %>% setDT)
 
   message("PCC...")
-  EV1 <- EV1[order(PCC, decreasing = T)]
+  EV1 <- EV1[order(PCC, decreasing = TRUE)]
   EV1[, PCC_rank := .I]
 
   EV1[1:.fdr_cutoff, `:=`(PCC_FDR = prediction_FDR(
@@ -3255,7 +2975,7 @@ if (F) {
     coex_z_score = 3))]
 
   message("BaCoN...")
-  EV1 <- EV1[order(BaCoN, PCC, decreasing = T)]
+  EV1 <- EV1[order(BaCoN, PCC, decreasing = TRUE)]
   EV1[, BaCoN_rank := .I]
 
   EV1[1:.fdr_cutoff, `:=`(BaCoN_FDR = prediction_FDR(
@@ -3267,7 +2987,7 @@ if (F) {
     coex_z_score = 3))]
 
   message("ComBat + BaCoN...")
-  EV1 <- EV1[order(ComBat_BaCoN, PCC, decreasing = T)]
+  EV1 <- EV1[order(ComBat_BaCoN, PCC, decreasing = TRUE)]
   EV1[, ComBat_BaCoN_rank := .I]
   EV1[1:.fdr_cutoff, `:=`(ComBat_BaCoN_FDR = prediction_FDR(
     exp_gene_col = expression_gene,
@@ -3278,7 +2998,7 @@ if (F) {
     coex_z_score = 3))]
 
   message("Cholesky...")
-  EV1 <- EV1[order(Cholesky, decreasing = T)]
+  EV1 <- EV1[order(Cholesky, decreasing = TRUE)]
   EV1[, Cholesky_rank := .I]
   EV1[1:.fdr_cutoff, `:=`(Cholesky_FDR = prediction_FDR(
     exp_gene_col = expression_gene,
@@ -3289,7 +3009,7 @@ if (F) {
     coex_z_score = 3))]
 
   message("Cholesky + BaCoN...")
-  EV1 <- EV1[order(Cholesky_BaCoN, PCC, decreasing = T)]
+  EV1 <- EV1[order(Cholesky_BaCoN, PCC, decreasing = TRUE)]
   EV1[, Cholesky_BaCoN_rank := .I]
   EV1[1:.fdr_cutoff, `:=`(Cholesky_BaCoN_FDR = prediction_FDR(
     exp_gene_col = expression_gene,
@@ -3300,7 +3020,7 @@ if (F) {
     coex_z_score = 3))]
 
   message("PCA...")
-  EV1 <- EV1[order(PCA, decreasing = T)]
+  EV1 <- EV1[order(PCA, decreasing = TRUE)]
   EV1[, PCA_rank := .I]
   EV1[1:.fdr_cutoff, `:=`(PCA_FDR = prediction_FDR(
     exp_gene_col = expression_gene,
@@ -3311,7 +3031,7 @@ if (F) {
     coex_z_score = 3))]
 
   message("PCA + BaCoN...")
-  EV1 <- EV1[order(PCA_BaCoN, PCC, decreasing = T)]
+  EV1 <- EV1[order(PCA_BaCoN, PCC, decreasing = TRUE)]
   EV1[, PCA_BaCoN_rank := .I]
   EV1[1:.fdr_cutoff, `:=`(PCA_BaCoN_FDR = prediction_FDR(
     exp_gene_col = expression_gene,
@@ -3322,7 +3042,7 @@ if (F) {
     coex_z_score = 3))]
 
   message("Linear regression...")
-  EV1 <- EV1[order(linreg_mlog10_pval, PCC, decreasing = T)]
+  EV1 <- EV1[order(linreg_mlog10_pval, PCC, decreasing = TRUE)]
   EV1[, linreg_rank := .I]
   EV1[, linreg_FDR_BH := p.adjust(10^(-linreg_mlog10_pval), method = "BH")]
   EV1[1:.fdr_cutoff, `:=`(linreg_FDR = prediction_FDR(
@@ -3341,7 +3061,7 @@ if (F) {
                  PCA_rank <= 50000 |
                  PCA_BaCoN_rank <= 50000 |
                  linreg_rank <= 50000
-  )], file.path(cache, str_c(.dm, "_data_export"),
+  )], file.path(cache, str_c("23Q2", "_data_export"),
                 str_c("EV1_top_50000_predictions.rds")))
 
   ## ---- R/4_export_datasets.R ----
@@ -3349,7 +3069,7 @@ if (F) {
   ## ---- export datasets ----
 
   library(openxlsx)
-  mkdir("data_export")
+  dir.create("data_export", recursive = TRUE, showWarnings = FALSE)
 
   ev1_labels <- c(
     "buffered_gene" = "Buffered partner of the predicted gene pair", 
@@ -3451,7 +3171,7 @@ if (F) {
 
 
   data_export$EV1 <- readRDS(file.path(cache, 
-                                       str_c(.dm, "_data_export"), "EV1_top_50000_predictions.rds"))
+                                       str_c("23Q2", "_data_export"), "EV1_top_50000_predictions.rds"))
 
   data_export$EV1 <- data_export$EV1[PCC_rank <= 5000 | 
                                        BaCoN_rank <= 5000 |
@@ -3463,8 +3183,8 @@ if (F) {
                                        linreg_rank <= 5000]
 
   data_export$EV1 <- data_export$EV1 %>% 
-    merge(exp_gene_info, by = "expression_gene", all.x = T, sort = F) %>% 
-    merge(eff_gene_info, by = "effect_gene", all.x = T, sort = F)
+    merge(exp_gene_info, by = "expression_gene", all.x = TRUE, sort = FALSE) %>% 
+    merge(eff_gene_info, by = "effect_gene", all.x = TRUE, sort = FALSE)
 
   data_export$EV1[exp_chr_arm == eff_chr_arm, distance := abs(exp_pos - eff_pos)]
   data_export$EV1[, `:=`(
@@ -3576,11 +3296,11 @@ if (F) {
   data_export$EV3 <- sapply(data_export$EV3, \(.) {.[
     , .SD, .SDcols = 
       intersect(names(data_export$EV3$hq_set), 
-                names(data_export$EV3$ncRNAs))]}, simplify = F) %>% rbindlist()
+                names(data_export$EV3$ncRNAs))]}, simplify = FALSE) %>% rbindlist()
 
 
 
-  data_export$EV3 <- data_export$EV3[order(score, pcc_reference, decreasing = T), 
+  data_export$EV3 <- data_export$EV3[order(score, pcc_reference, decreasing = TRUE), 
                                      .(buffered_gene = effect_gene, 
                                        buffering_gene_ncRNA = expression_gene, 
                                        prediction_class, 
@@ -3610,7 +3330,7 @@ if (F) {
       writeData(.wb, "data", data_export[[.n]])
       addWorksheet(.wb, "legend")
       writeData(.wb, "legend", data_export[[str_c(.n, "_labels")]])
-      saveWorkbook(.wb, file.path("data_export", str_c("Dataset_", .n, ".xlsx")), overwrite = T)
+      saveWorkbook(.wb, file.path("data_export", str_c("Dataset_", .n, ".xlsx")), overwrite = TRUE)
      
     } else {
       print(setdiff(names(data_export[[.n]]), data_export[[str_c(.n, "_labels")]]$column_label))
@@ -3632,14 +3352,14 @@ if (F) {
 
 .d <- .d %>% melt.data.table(measure.vars = names(.d)[8:850], 
                              variable.name = "cell_line", 
-                             value.name = "methylation", variable.factor = F)
+                             value.name = "methylation", variable.factor = FALSE)
 
 # subset the data to genes expressed in Depmap and cell lines in the depmap model info
 
 .d <- .d[cell_line %in% covariates[, unique(ccle_code)] & 
            gene %in% colnames(gene_expression_complete)]
 .d[, cell_line := covariates[cell_line, on = "ccle_code", get("cell_line")]]
-.d <- .d[, .(methylation = mean(methylation, na.rm = T)), 
+.d <- .d[, .(methylation = mean(methylation, na.rm = TRUE)), 
          by = .(cell_line, chr, gene)]
 .d <- .d[order(cell_line, gene)]
 
@@ -3653,7 +3373,7 @@ for (cl in .cl_oi) {methylation_complete[cl,] <- .d[cell_line == cl][.goi,
 
 # copy number data
 
-copy_numbers_complete <- file.path(depmap_filepath, str_c(.dm, "_OmicsCNGene.csv")) %>% 
+copy_numbers_complete <- file.path(depmap_filepath, str_c("23Q2", "_OmicsCNGene.csv")) %>% 
   import_depmap()
 # A few genes with missing data are discarded. 
 copy_numbers <- copy_numbers_complete[,apply(copy_numbers_complete, 2, na_perc) == 0]
@@ -3690,7 +3410,7 @@ setnames(.d, c("Protein_Id", "Gene_Symbol", "Description", "Group_ID", "Uniprot"
 .d <- .d[gene_symbol != "", .SD, .SDcols = c(.metadata_cols, .cl_oi)]
 
 # some genes are measured multiple times. We mean-summarize these observations. 
-.d <- .d[, lapply(.SD, mean, na.rm = T), .SDcols = .cl_oi, by = .(gene_symbol)]
+.d <- .d[, lapply(.SD, mean, na.rm = TRUE), .SDcols = .cl_oi, by = .(gene_symbol)]
 
 # arrange values into an array:
 genes_oi <- .d[, get("gene_symbol")]
@@ -3709,7 +3429,7 @@ rownames(gygi_pe) <- str_split_i(rownames(gygi_pe), pattern = "_TenPx", 1)
 gygi_to_dm <- data.table(read_xlsx(
   file.path("D:", "Promotion_databases", 
             "gygi_protein_expression", "Table_S1_Sample_information.xlsx"), 
-  sheet = 2), check.names = T)
+  sheet = 2), check.names = TRUE)
 gygi_to_dm[Cell.Line == "CNI-H1568", Cell.Line := "NCI-H1568"]
 gygi_to_dm <- gygi_to_dm[, .(ccle_code = CCLE.Code)] %>% distinct()
 
@@ -3721,10 +3441,10 @@ rownames(gygi_pe) <- gygi_to_dm[rownames(gygi_pe), on = "ccle_code", get("cell_l
 
 # 23Q2 DepMap mutation status
 
-message(str_c("Importing mutation data for version ", .dm, "..."))
+message(str_c("Importing mutation data for version ", "23Q2", "..."))
 
-if (.dm == "23Q2") {
-  x <- fread(file.path(depmap_filepath, str_c(.dm, "_OmicsSomaticMutations.csv")))
+if ("23Q2" == "23Q2") {
+  x <- fread(file.path(depmap_filepath, str_c("23Q2", "_OmicsSomaticMutations.csv")))
   
   loss_mutation_types <- toupper(c("frame_shift_del", "frame_shift_ins", 
                                    "intron", "missense", "nonsense", "nonstop", 
@@ -3741,7 +3461,7 @@ if (.dm == "23Q2") {
   
   loss_status_complete <- empty_array(list(.cl_oi, .goi), 0)
   
-  .pb <- progbar(l(.cl_oi))
+  .pb <- progbar(length(.cl_oi))
   
   for (cl in .cl_oi) {
     .pb$tick()
@@ -3749,24 +3469,27 @@ if (.dm == "23Q2") {
 }
 
 
-if (.dm == "24Q2") {
+if ("23Q2" == "24Q2") {
   loss_status_complete <- import_depmap(
     file.path(depmap_filepath, 
-              str_c(.dm, "_OmicsSomaticMutationsMatrixDamaging.csv")))
+              str_c("23Q2", "_OmicsSomaticMutationsMatrixDamaging.csv")))
 }
 ## ---- R/rr_other_datatypes.R ----
 
 ## ---- reviewer response other datatypes computation ----
 
-.fpath <- file.path(reviewer_response_fpath, str_c(.dm, "_other_datatypes"))
-.pred <- F
+.fpath <- file.path(reviewer_response_fpath, str_c("23Q2", "_other_datatypes"))
+.pred <- FALSE
 
 # Chronos ~ Methylation:
 
-.pcc_bacon <- BaCoN_pipeline(
-  expression_matrix = methylation_complete, 
-  effect_matrix = chronos, 
-  cache_path = file.path(.fpath, str_c(.dm, "_test_CvMeth_PCC_BaCoN_0.05")))
+.prediction <- BufferingPrediction(methylation_complete, chronos,
+                                   match_fitness_genes = FALSE) |>
+  correlate() |>
+  BaCoN()
+
+.pcc_bacon <- list(correlation_matrix = correlations(.prediction),
+                   bacon_matrix = bacon_scores(.prediction))
 
 if (.pred) {
   evaluation_routine(
@@ -3774,15 +3497,18 @@ if (.pred) {
     instructions = list(list(mat = "correlation_matrix"), 
                         list(mat = "bacon_matrix", 
                              ref = "correlation_matrix")) %>% 
-      setNames(str_c(.dm, c("_test_CvMeth_PCC", 
+      setNames(str_c("23Q2", c("_test_CvMeth_PCC", 
                             "_test_CvMeth_PCC_BaCoN_0.05"))))}
 
 # Demeter ~ Protein expression:
 
-.pcc_bacon <- BaCoN_pipeline(
-  expression_matrix = gygi_pe, 
-  effect_matrix = demeter, 
-  cache_path = file.path(.fpath, str_c(.dm, "_test_DvPE_ms_PCC_BaCoN_0.05")))
+.prediction <- BufferingPrediction(gygi_pe, demeter,
+                                   match_fitness_genes = FALSE) |>
+  correlate() |>
+  BaCoN()
+
+.pcc_bacon <- list(correlation_matrix = correlations(.prediction),
+                   bacon_matrix = bacon_scores(.prediction))
 
 if (.pred) {
   
@@ -3790,16 +3516,19 @@ if (.pred) {
     .pcc_bacon, 
     instructions = list(list(mat = "correlation_matrix"), 
                         list(mat = "bacon_matrix", ref = "correlation_matrix")) %>% 
-      setNames(str_c(.dm, c("_test_DvPE_ms_PCC", 
+      setNames(str_c("23Q2", c("_test_DvPE_ms_PCC", 
                             "_test_DvPE_ms_PCC_BaCoN_0.05"))))}
 
 
 # Demeter ~ Gene expression:
 
-.pcc_bacon <- BaCoN_pipeline(
-  expression_matrix = gene_expression, 
-  effect_matrix = demeter, 
-  cache_path = file.path(.fpath, str_c(.dm, "_test_DvE_PCC_BaCoN_0.05")))
+.prediction <- BufferingPrediction(gene_expression, demeter,
+                                   match_fitness_genes = FALSE) |>
+  correlate() |>
+  BaCoN()
+
+.pcc_bacon <- list(correlation_matrix = correlations(.prediction),
+                   bacon_matrix = bacon_scores(.prediction))
 
 if (.pred) {
   evaluation_routine(
@@ -3807,37 +3536,43 @@ if (.pred) {
     instructions = list(list(mat = "correlation_matrix"), 
                         list(mat = "bacon_matrix", 
                              ref = "correlation_matrix")) %>% 
-      setNames(str_c(.dm, c("_test_DvE_PCC", 
+      setNames(str_c("23Q2", c("_test_DvE_PCC", 
                             "_test_DvE_PCC_BaCoN_0.05"))))}
 
 
 # Chronos ~ Protein expression:
 
-.pcc_bacon <- BaCoN_pipeline(
-  expression_matrix = gygi_pe, 
-  effect_matrix = chronos_complete, 
-  cache_path = file.path(.fpath, str_c(.dm, "_test_CvPE_ms_PCC_BaCoN_0.05")))
+.prediction <- BufferingPrediction(gygi_pe, chronos_complete,
+                                   match_fitness_genes = FALSE) |>
+  correlate() |>
+  BaCoN()
+
+.pcc_bacon <- list(correlation_matrix = correlations(.prediction),
+                   bacon_matrix = bacon_scores(.prediction))
 if (.pred) {
   evaluation_routine(
     .pcc_bacon, 
     instructions = list(list(mat = "correlation_matrix"), 
                         list(mat = "bacon_matrix", ref = "correlation_matrix")) %>% 
-      setNames(str_c(.dm, c("_test_CvPE_ms_PCC", 
+      setNames(str_c("23Q2", c("_test_CvPE_ms_PCC", 
                             "_test_CvPE_ms_PCC_BaCoN_0.05"))))}
 
 # Demeter ~ Protein expression:
 
-.pcc_bacon <- BaCoN_pipeline(
-  expression_matrix = gygi_pe, 
-  effect_matrix = demeter, 
-  cache_path = file.path(.fpath, str_c(.dm, "_test_DvPE_ms_PCC_BaCoN_0.05")))
+.prediction <- BufferingPrediction(gygi_pe, demeter,
+                                   match_fitness_genes = FALSE) |>
+  correlate() |>
+  BaCoN()
+
+.pcc_bacon <- list(correlation_matrix = correlations(.prediction),
+                   bacon_matrix = bacon_scores(.prediction))
 if (.pred) {
   
   evaluation_routine(
     .pcc_bacon, 
     instructions = list(list(mat = "correlation_matrix"), 
                         list(mat = "bacon_matrix", ref = "correlation_matrix")) %>% 
-      setNames(str_c(.dm, c("_test_DvPE_ms_PCC", 
+      setNames(str_c("23Q2", c("_test_DvPE_ms_PCC", 
                             "_test_DvPE_ms_PCC_BaCoN_0.05"))))
   
 }
@@ -3845,39 +3580,45 @@ if (.pred) {
 
 # Chronos ~ CNV:
 
-.pcc_bacon <- BaCoN_pipeline(
-  expression_matrix = copy_numbers_complete, 
-  effect_matrix = chronos_complete, 
-  cache_path = file.path(.fpath, str_c(.dm, "_test_CvCNV_PCC_BaCoN_0.05")))
+.prediction <- BufferingPrediction(copy_numbers_complete, chronos_complete,
+                                   match_fitness_genes = FALSE) |>
+  correlate() |>
+  BaCoN()
+
+.pcc_bacon <- list(correlation_matrix = correlations(.prediction),
+                   bacon_matrix = bacon_scores(.prediction))
 if (.pred) {
   
   evaluation_routine(
     .pcc_bacon, 
     instructions = list(list(mat = "correlation_matrix"), 
                         list(mat = "bacon_matrix", ref = "correlation_matrix")) %>% 
-      setNames(str_c(.dm, c("_test_CvCNV_PCC", 
+      setNames(str_c("23Q2", c("_test_CvCNV_PCC", 
                             "_test_CvCNV_PCC_BaCoN_0.05"))))
   
 }
 ## ---- R/rr_uncorrected_chronos_scores.R ----
 ## ---- reviewer response uncorrected scores computation ----
 
-.fpath <- file.path(reviewer_response_fpath, str_c(.dm, "_uncorrected_chronos_scores"))
-.pred <- T
+.fpath <- file.path(reviewer_response_fpath, str_c("23Q2", "_uncorrected_chronos_scores"))
+.pred <- TRUE
 
 
 # uncorrected Chronos scores:
 
-.pcc_bacon <- BaCoN_pipeline(
-  expression_matrix = gene_expression, 
-  effect_matrix = chronos_uncorrected, 
-  cache_path = file.path(.fpath, str_c(.dm, "_default_CuvE_PCC_BaCoN_0.05")))
+.prediction <- BufferingPrediction(gene_expression, chronos_uncorrected,
+                                   match_fitness_genes = FALSE) |>
+  correlate() |>
+  BaCoN()
+
+.pcc_bacon <- list(correlation_matrix = correlations(.prediction),
+                   bacon_matrix = bacon_scores(.prediction))
 
 if (.pred) {
   evaluation_routine(.pcc_bacon, 
                      instructions = list(list(mat = "correlation_matrix"), 
                                          list(mat = "bacon_matrix", ref = "correlation_matrix")) %>% 
-                       setNames(str_c(.dm, c("_default_CuvE_PCC", 
+                       setNames(str_c("23Q2", c("_default_CuvE_PCC", 
                                              "_default_CuvE_PCC_BaCoN_0.05"
                        ))))}
 
@@ -3891,14 +3632,14 @@ for (.m in methods_whiten) {
   .pcc_bacon <- BaCoN_pipeline(
     expression_matrix = t(whitening::whiten(t(gene_expression), method = .m)), 
     effect_matrix = t(whitening::whiten(t(chronos_uncorrected), method = .m)), 
-    cache_path = file.path(.fpath, str_c(.dm, "_default_CuvE_PCC_BaCoN_0.05_whitening_", .m)))
+    cache_path = file.path(.fpath, str_c("23Q2", "_default_CuvE_PCC_BaCoN_0.05_whitening_", .m)))
   if (.pred) {
     
     evaluation_routine(
       c(.pcc_bacon, list(ref = CuvE_PCC)), 
       instructions = list(list(mat = "correlation_matrix", ref = "ref"), 
                           list(mat = "bacon_matrix", ref = "ref")) %>% 
-        setNames(str_c(.dm, c("default_CuvE_PCC", "default_CuvE_PCC_BaCoN_0.05"), "whitening", .m, sep = "_")))}
+        setNames(str_c("23Q2", c("default_CuvE_PCC", "default_CuvE_PCC_BaCoN_0.05"), "whitening", .m, sep = "_")))}
   }
 
 ## with ComBat
@@ -3908,132 +3649,15 @@ for (.m in combat_methods) {
 
   .pcc_bacon <- BaCoN_pipeline(expression_matrix = combat_correction(gene_expression, .m), 
                                effect_matrix = combat_correction(chronos_uncorrected, .m), 
-                               cache_path = file.path(.fpath, str_c(.dm, "_default_CuvE_PCC_BaCoN_0.05_ComBat_", .m)))
+                               cache_path = file.path(.fpath, str_c("23Q2", "_default_CuvE_PCC_BaCoN_0.05_ComBat_", .m)))
   
   if (.pred) {
     evaluation_routine(
       c(.pcc_bacon, list(ref = CuvE_PCC)), 
       instructions = list(list(mat = "correlation_matrix", ref = "ref"), 
                           list(mat = "bacon_matrix", ref = "ref")) %>% 
-        setNames(str_c(.dm, c("default_CuvE_PCC", "default_CuvE_PCC_BaCoN_0.05"), "ComBat_exp", .m, "chr", .m, sep = "_")))}
+        setNames(str_c("23Q2", c("default_CuvE_PCC", "default_CuvE_PCC_BaCoN_0.05"), "ComBat_exp", .m, "chr", .m, sep = "_")))}
   }
-## ---- R/rr_lncRNAs.R ----
-## ---- reviewer response ncRNAs ----
-
-ge_with_RNAs_complete <- import_depmap(
-  file.path("D:", "Promotion_databases", "depmap", "24Q2", 
-            "24Q2_OmicsExpressionAllGenesTPMLogp1Profile.csv"))
-
-
-gene_database_with_ncRNA <- feature_table[symbol %in% colnames(ge_with_RNAs_complete) & 
-                                            x..feature %in% c("gene", "ncRNA")]
-
-
-for (.chr in ucsc_cytobands[, unique(chr)]) {
-  for (.arm in ucsc_cytobands[chr == .chr, arm]) {
-    .x <- copy(ucsc_cytobands[chr == .chr & arm == .arm])
-    gene_database_with_ncRNA[chromosome == .chr & start >= .x[, start] & end <= .x[, end], 
-                             arm := .arm]}}
-
-# for some genes / lcRNAs, the database contains multiple entries. 
-# for these entries, the start and end position is approximated as median, 
-# to be more outlier-resilient
-
-gene_database_with_ncRNA <- gene_database_with_ncRNA[
-  class %in% c("protein_coding", "lncRNA", "miRNA", "snRNA", "ncRNA"), 
-  .(start = median(start, na.rm = T), 
-    end = median(end, na.rm = T)), 
-  by = .(class, chromosome, strand, arm, symbol, geneid)]
-
-gene_database_with_ncRNA[, `:=`(chromosome_arm = str_c("chr", chromosome, arm), 
-                                position = round((start + end)/2, 0))]
-
-
-exp_gene_info_all <- copy(gene_database_with_ncRNA[, .(
-  expression_gene = symbol, 
-  expression_class = class, 
-  exp_chr = chromosome, 
-  exp_pos = position, 
-  exp_start = start, 
-  exp_end = end, 
-  exp_chr_arm = chromosome_arm)])
-
-eff_gene_info_all <- copy(gene_database_with_ncRNA[, .(
-  effect_gene = symbol, 
-  effect_class = class, 
-  eff_chr = chromosome, 
-  eff_pos = position, 
-  eff_start = start, 
-  eff_end = end, 
-  eff_chr_arm = chromosome_arm)])
-
-# translate cell line names:
-omics_profiles <- fread(file.path("D:", "Promotion_databases", "depmap", "24Q2", 
-                                  str_c("24Q2", "_OmicsProfiles.csv")))
-rownames(ge_with_RNAs_complete) <- omics_profiles[rownames(ge_with_RNAs_complete), 
-                                                  on = "ProfileID", get("ModelID")]
-
-.exp_th <- 1
-
-goi <- list(protein_coding = "protein_coding", 
-            ncRNAs = c("lncRNA", "miRNA", "snRNA", "ncRNA"))
-goi <- sapply(names(goi), \(.n) {gene_database_with_ncRNA[class %in% goi[[.n]], 
-                                                          get("symbol")]}, simplify = F)
-
-goi$protein_coding_expressed <- intersect(
-  names(which(apply(ge_with_RNAs_complete, 2, mean) >= 2)), 
-  goi$protein_coding)
-
-goi$ncRNAs_expressed <- intersect(
-  names(which(apply(ge_with_RNAs_complete > .exp_th, 2, sum) >= 100)), 
-  goi$ncRNAs)
-goi$all <- Reduce(c, goi[c("protein_coding_expressed", "ncRNAs_expressed")])
-goi$chronos <- intersect(goi$all, colnames(chronos_complete))
-
-expression_genes_with_ncRNA <- Reduce(c, goi[c("protein_coding_expressed", 
-                                               "ncRNAs_expressed")])
-expression_ncRNAs <- goi$ncRNAs_expressed
-ge_with_RNAs <- ge_with_RNAs_complete[,expression_genes_with_ncRNA]
-
-# Cell lines to the ones also found in the chronos score object
-.cl_intersect <- intersect(rownames(ge_with_RNAs_complete), rownames(chronos_complete))
-ge_with_RNAs <- ge_with_RNAs[.cl_intersect,]
-
-if (T) {
-  .pcc_bacon <- BaCoN_pipeline(
-    expression_matrix = x1, 
-    effect_matrix = x2, 
-    cache_path = file.path(reviewer_response_fpath, str_c(.dm, "_ncRNAs"), 
-                           str_c(.dm, "_test_CvEnc_exp_", .exp_th, "_PCC_BaCoN_0.05")))
-  
-  .pred <- T
-  if (.pred) {
-    evaluation_routine(
-      .pcc_bacon, 
-      instructions = list(list(mat = "correlation_matrix"), 
-                          list(mat = "bacon_matrix", ref = "correlation_matrix")) %>% 
-        setNames(str_c(.dm, "_test_CvEnc_exp_", .exp_th, "_PCC", c("", "_BaCoN_0.05"))))}
-}
-
-## with Cholesky whitening: 
-
-if (.pred) {
-  .pcc_bacon <- BaCoN_pipeline(
-    expression_matrix = t(whiten(t(x1), method = "Cholesky")), 
-    effect_matrix = t(whiten(t(x2), method = "Cholesky")), 
-    cache_path = file.path(
-      reviewer_response_fpath, str_c(.dm, "_ncRNAs"), 
-      str_c(.dm, "_test_CvEnc_exp_", .exp_th, "_PCC_BaCoN_0.05_whiten.Cholesky")))
-  
-  
-  if (T) {
-    evaluation_routine(
-      .pcc_bacon, 
-      instructions = list(list(mat = "correlation_matrix"), 
-                          list(mat = "bacon_matrix", ref = "correlation_matrix")) %>% 
-        setNames(str_c(.dm, "_test_CvEnc_exp_", .exp_th, "_PCC_", 
-                       c("whiten.Cholesky", "BaCoN_0.05_whiten.Cholesky"))))
-  }}
 ```
 
 ```{r}
@@ -4061,8 +3685,8 @@ for (.chr in ucsc_cytobands[, unique(chr)]) {
 
 gene_database_with_ncRNA <- gene_database_with_ncRNA[
   class %in% c("protein_coding", "lncRNA", "miRNA", "snRNA", "ncRNA"), 
-  .(start = median(start, na.rm = T), 
-    end = median(end, na.rm = T)), 
+  .(start = median(start, na.rm = TRUE), 
+    end = median(end, na.rm = TRUE)), 
   by = .(class, chromosome, strand, arm, symbol, geneid)]
 
 gene_database_with_ncRNA[, `:=`(chromosome_arm = str_c("chr", chromosome, arm), 
@@ -4098,7 +3722,7 @@ rownames(ge_with_RNAs_complete) <- omics_profiles[rownames(ge_with_RNAs_complete
 goi <- list(protein_coding = "protein_coding", 
             ncRNAs = c("lncRNA", "miRNA", "snRNA", "ncRNA"))
 goi <- sapply(names(goi), \(.n) {gene_database_with_ncRNA[class %in% goi[[.n]], 
-                                                          get("symbol")]}, simplify = F)
+                                                          get("symbol")]}, simplify = FALSE)
 
 goi$protein_coding_expressed <- intersect(
   names(which(apply(ge_with_RNAs_complete, 2, mean) >= 2)), 
@@ -4119,20 +3743,20 @@ ge_with_RNAs <- ge_with_RNAs_complete[,expression_genes_with_ncRNA]
 .cl_intersect <- intersect(rownames(ge_with_RNAs_complete), rownames(chronos_complete))
 ge_with_RNAs <- ge_with_RNAs[.cl_intersect,]
 
-if (T) {
+if (TRUE) {
   .pcc_bacon <- BaCoN_pipeline(
     expression_matrix = x1, 
     effect_matrix = x2, 
-    cache_path = file.path(reviewer_response_fpath, str_c(.dm, "_ncRNAs"), 
-                           str_c(.dm, "_test_CvEnc_exp_", .exp_th, "_PCC_BaCoN_0.05")))
+    cache_path = file.path(reviewer_response_fpath, str_c("23Q2", "_ncRNAs"), 
+                           str_c("23Q2", "_test_CvEnc_exp_", .exp_th, "_PCC_BaCoN_0.05")))
   
-  .pred <- T
+  .pred <- TRUE
   if (.pred) {
     evaluation_routine(
       .pcc_bacon, 
       instructions = list(list(mat = "correlation_matrix"), 
                           list(mat = "bacon_matrix", ref = "correlation_matrix")) %>% 
-        setNames(str_c(.dm, "_test_CvEnc_exp_", .exp_th, "_PCC", c("", "_BaCoN_0.05"))))}
+        setNames(str_c("23Q2", "_test_CvEnc_exp_", .exp_th, "_PCC", c("", "_BaCoN_0.05"))))}
 }
 
 ## with Cholesky whitening: 
@@ -4142,24 +3766,24 @@ if (.pred) {
     expression_matrix = t(whiten(t(x1), method = "Cholesky")), 
     effect_matrix = t(whiten(t(x2), method = "Cholesky")), 
     cache_path = file.path(
-      reviewer_response_fpath, str_c(.dm, "_ncRNAs"), 
-      str_c(.dm, "_test_CvEnc_exp_", .exp_th, "_PCC_BaCoN_0.05_whiten.Cholesky")))
+      reviewer_response_fpath, str_c("23Q2", "_ncRNAs"), 
+      str_c("23Q2", "_test_CvEnc_exp_", .exp_th, "_PCC_BaCoN_0.05_whiten.Cholesky")))
   
   
-  if (T) {
+  if (TRUE) {
     evaluation_routine(
       .pcc_bacon, 
       instructions = list(list(mat = "correlation_matrix"), 
                           list(mat = "bacon_matrix", ref = "correlation_matrix")) %>% 
-        setNames(str_c(.dm, "_test_CvEnc_exp_", .exp_th, "_PCC_", 
+        setNames(str_c("23Q2", "_test_CvEnc_exp_", .exp_th, "_PCC_", 
                        c("whiten.Cholesky", "BaCoN_0.05_whiten.Cholesky"))))
   }}
 ## ---- R_trash/rr_important_gene_pairs_with_ncRNAs.R ----
 
 ## ---- important gene pairs ncRNAs ----
 
-.fpath <- file.path(cache_filepath, str_c(.dm, "_important_gene_pairs_with_ncRNAs"))
-mkdir(.fpath)
+.fpath <- file.path(cache_filepath, str_c("23Q2", "_important_gene_pairs_with_ncRNAs"))
+dir.create(.fpath, recursive = TRUE, showWarnings = FALSE)
 
 important_pairs_default_with_ncRNA <- list()
 
@@ -4172,6 +3796,7 @@ armwise_gene_combinations_with_ncRNA <- list()
 
 message("Same arm...")
 
+# Former cache: file.path(.fpath, "armwise_gene_combinations_same_arm_default_with_ncRNA.rds")
 armwise_gene_combinations_with_ncRNA$same_arm_default <- rbindlist(
   sapply(chromosome_arms, \(.arm) {
     .gdb <- gene_database_with_ncRNA[chromosome_arm == .arm]
@@ -4180,53 +3805,53 @@ armwise_gene_combinations_with_ncRNA$same_arm_default <- rbindlist(
     .all_combinations <- data.table(arm = .arm, 
                                     expand.grid(gene1 = .all_genes, 
                                                 gene2 = .all_genes, 
-                                                stringsAsFactors = F))  
+                                                stringsAsFactors = FALSE))  
     .all_combinations <- .all_combinations %>% 
-      merge(.gdb[, .(gene1 = symbol, pos1 = position)], by = "gene1", all.x = T) %>%
-      merge(.gdb[, .(gene2 = symbol, pos2 = position)], by = "gene2", all.x = T)
+      merge(.gdb[, .(gene1 = symbol, pos1 = position)], by = "gene1", all.x = TRUE) %>%
+      merge(.gdb[, .(gene2 = symbol, pos2 = position)], by = "gene2", all.x = TRUE)
     
     .all_combinations[, `:=`(distance = abs(pos1 - pos2), 
                              sorted_pair = sort_gene_pairs(gene1, gene2))]
     
     .all_combinations <- distinct(
       .all_combinations[gene1 != gene2, .(sorted_pair, arm, distance)])
-    .all_combinations}, simplify = F)) %>%
-  cacheR("armwise_gene_combinations_same_arm_default_with_ncRNA", .fpath)
+    .all_combinations}, simplify = FALSE))
 
 
 # cutoff at 10 Mbp
 
 proximity_threshold <- 1e7
 
+# Former cache: file.path(.fpath, str_c("proximity", proximity_threshold, "mbp", "default_with_ncRNA.rds", sep = "_"))
 important_pairs_default_with_ncRNA$proximity <- armwise_gene_combinations_with_ncRNA$same_arm_default[
-  distance <= proximity_threshold, get("sorted_pair")] %>%
-  cacheR(str_c("proximity", proximity_threshold, "mbp", "default_with_ncRNA", sep = "_"), .fpath)
+  distance <= proximity_threshold, get("sorted_pair")]
 
 
 message("Same chromosome...")
 
+# Former cache: file.path(.fpath, "same_chromosome_default_with_ncRNA.rds")
 important_pairs_default_with_ncRNA$same_chromosome <- sapply(chromosomes[1:24], \(.chr) {
   .gdb <- gene_database_with_ncRNA[chromosome == .chr]
   .all_genes <- gene_database_with_ncRNA[chromosome == .chr, intersect(symbol, all_default_genes_with_ncRNA)]
   .all_combinations <- data.table(chromosome = .chr, 
                                   expand.grid(gene1 = .all_genes, gene2 = .all_genes, 
-                                              stringsAsFactors = F))
+                                              stringsAsFactors = FALSE))
   .all_combinations <- .all_combinations[gene1 != gene2] %>% 
-    merge(.gdb[, .(gene1 = symbol, pos1 = position)], by = "gene1", all.x = T) %>%
-    merge(.gdb[, .(gene2 = symbol, pos2 = position)], by = "gene2", all.x = T)
+    merge(.gdb[, .(gene1 = symbol, pos1 = position)], by = "gene1", all.x = TRUE) %>%
+    merge(.gdb[, .(gene2 = symbol, pos2 = position)], by = "gene2", all.x = TRUE)
   
   .all_combinations[, sorted_pair := sort_gene_pairs(gene1, gene2)]
   
-  .all_combinations[, get("sorted_pair")]}, simplify = F) %>% 
+  .all_combinations[, get("sorted_pair")]}, simplify = FALSE) %>% 
   Reduce(c, .) %>% 
-  unique() %>% 
-  cacheR("same_chromosome_default_with_ncRNA", .fpath)
+  unique()
 
 
 
 message("Different arm...")
 
 
+# Former cache: file.path(.fpath, "different_arm_default_with_ncRNA.rds")
 important_pairs_default_with_ncRNA$different_arm <- sapply(chromosomes, \(.chr) {
   .arm1 <- str_c("chr", .chr, "p")
   .arm2 <- str_c("chr", .chr, "q")
@@ -4236,9 +3861,9 @@ important_pairs_default_with_ncRNA$different_arm <- sapply(chromosomes, \(.chr) 
   .all_genes2 <- gene_database_with_ncRNA[chromosome_arm == .arm2, 
                                intersect(symbol, all_default_genes_with_ncRNA)]
   
-  .all_combinations1 <- data.table(same_arm = F, arm = .arm1, 
+  .all_combinations1 <- data.table(same_arm = FALSE, arm = .arm1, 
                                    expand.grid(gene1 = .all_genes1, 
-                                               gene2 = .all_genes2, stringsAsFactors = F))
+                                               gene2 = .all_genes2, stringsAsFactors = FALSE))
   # in contrast to same-arm predictions, we include these predictions twice, 
   # as each gene on arm 1 can be the buffering or buffered partner to arm 2
   
@@ -4250,29 +3875,29 @@ important_pairs_default_with_ncRNA$different_arm <- sapply(chromosomes, \(.chr) 
   .all_genes2 <- gene_database_with_ncRNA[chromosome_arm == .arm2, 
                                           intersect(symbol, all_default_genes_with_ncRNA)]
   
-  .all_combinations2 <- data.table(same_arm = F, arm = .arm1, 
+  .all_combinations2 <- data.table(same_arm = FALSE, arm = .arm1, 
                                    expand.grid(gene1 = .all_genes1, 
-                                               gene2 = .all_genes2, stringsAsFactors = F))
+                                               gene2 = .all_genes2, stringsAsFactors = FALSE))
   
   .all_combinations <- rbindlist(list(.all_combinations1, .all_combinations2))
   
   .all_combinations <- .all_combinations[gene1 != gene2] %>% 
-    merge(.gdb[, .(gene1 = symbol, pos1 = position)], by = "gene1", all.x = T) %>%
-    merge(.gdb[, .(gene2 = symbol, pos2 = position)], by = "gene2", all.x = T)
+    merge(.gdb[, .(gene1 = symbol, pos1 = position)], by = "gene1", all.x = TRUE) %>%
+    merge(.gdb[, .(gene2 = symbol, pos2 = position)], by = "gene2", all.x = TRUE)
   
   .all_combinations[, sorted_pair := sort_gene_pairs(gene1, gene2)]
-  .all_combinations[, get("sorted_pair")]}, simplify = F) %>% 
+  .all_combinations[, get("sorted_pair")]}, simplify = FALSE) %>% 
   Reduce(c, .) %>% 
-  unique() %>% 
-  cacheR("different_arm_default_with_ncRNA", .fpath)
+  unique()
 
 
 
 
-if (T) {
+if (TRUE) {
   
   message("Different chromosomes...")
   
+  # Former cache: file.path(.fpath, "different_chromosome_default_with_ncRNA.rds")
   important_pairs_default_with_ncRNA$different_chromosome <- sapply(seq_along(1:23), \(.i) {
     .chr <- chromosomes[.i]
     message(str_c("Chromosome ", .chr, "..."))
@@ -4282,20 +3907,19 @@ if (T) {
     .all_on_other_chomosomes <- gene_database_with_ncRNA[
       chromosome %in% .all_other_chromosomes, intersect(symbol, all_default_genes_with_ncRNA)]
     
-    .all_combinations <- data.table(same_arm = F, chr = str_c("chr", .chr), 
+    .all_combinations <- data.table(same_arm = FALSE, chr = str_c("chr", .chr), 
                                     expand.grid(gene1 = .all_genes, 
                                                 gene2 = .all_on_other_chomosomes, 
-                                                stringsAsFactors = F))
+                                                stringsAsFactors = FALSE))
     # also here we count each pairing twice, as each chromosome can be buffering and buffered. 
     
     .all_combinations <- rbindlist(list(.all_combinations, .all_combinations))
     .all_combinations <- .all_combinations[gene1 != gene2]
     .all_combinations[, sorted_pair := sort_gene_pairs(gene1, gene2)]
     
-    .all_combinations[, get("sorted_pair")]}, simplify = F) %>% 
+    .all_combinations[, get("sorted_pair")]}, simplify = FALSE) %>% 
     Reduce(c, .) %>% 
-    unique() %>% 
-    cacheR("different_chromosome_default_with_ncRNA", .fpath)
+    unique()
   
 }
 ```
@@ -4308,7 +3932,7 @@ if (T) {
 ## ---- export datasets ----
 
 library(openxlsx)
-mkdir("data_export")
+dir.create("data_export", recursive = TRUE, showWarnings = FALSE)
 
 ev1_labels <- c(
   "buffered_gene" = "Buffered partner of the predicted gene pair", 
@@ -4410,7 +4034,7 @@ data_export <- lapply(list(EV1_labels = list(column_label = names(ev1_labels),
 
 
 data_export$EV1 <- readRDS(file.path(cache, 
-                                     str_c(.dm, "_data_export"), "EV1_top_50000_predictions.rds"))
+                                     str_c("23Q2", "_data_export"), "EV1_top_50000_predictions.rds"))
 
 data_export$EV1 <- data_export$EV1[PCC_rank <= 5000 | 
                                      BaCoN_rank <= 5000 |
@@ -4422,8 +4046,8 @@ data_export$EV1 <- data_export$EV1[PCC_rank <= 5000 |
                                      linreg_rank <= 5000]
 
 data_export$EV1 <- data_export$EV1 %>% 
-  merge(exp_gene_info, by = "expression_gene", all.x = T, sort = F) %>% 
-  merge(eff_gene_info, by = "effect_gene", all.x = T, sort = F)
+  merge(exp_gene_info, by = "expression_gene", all.x = TRUE, sort = FALSE) %>% 
+  merge(eff_gene_info, by = "effect_gene", all.x = TRUE, sort = FALSE)
 
 data_export$EV1[exp_chr_arm == eff_chr_arm, distance := abs(exp_pos - eff_pos)]
 data_export$EV1[, `:=`(
@@ -4535,11 +4159,11 @@ data_export$EV3$ncRNAs[, `:=`(proximity = eff_chr_arm == exp_chr_arm & distance 
 data_export$EV3 <- sapply(data_export$EV3, \(.) {.[
   , .SD, .SDcols = 
     intersect(names(data_export$EV3$hq_set), 
-              names(data_export$EV3$ncRNAs))]}, simplify = F) %>% rbindlist()
+              names(data_export$EV3$ncRNAs))]}, simplify = FALSE) %>% rbindlist()
 
 
 
-data_export$EV3 <- data_export$EV3[order(score, pcc_reference, decreasing = T), 
+data_export$EV3 <- data_export$EV3[order(score, pcc_reference, decreasing = TRUE), 
                                    .(buffered_gene = effect_gene, 
                                      buffering_gene_ncRNA = expression_gene, 
                                      prediction_class, 
@@ -4569,7 +4193,7 @@ for (.n in c("EV1", "EV2", "EV3")) {
     writeData(.wb, "data", data_export[[.n]])
     addWorksheet(.wb, "legend")
     writeData(.wb, "legend", data_export[[str_c(.n, "_labels")]])
-    saveWorkbook(.wb, file.path("data_export", str_c("Dataset_", .n, ".xlsx")), overwrite = T)
+    saveWorkbook(.wb, file.path("data_export", str_c("Dataset_", .n, ".xlsx")), overwrite = TRUE)
    
   } else {
     print(setdiff(names(data_export[[.n]]), data_export[[str_c(.n, "_labels")]]$column_label))
@@ -4582,7 +4206,7 @@ for (.n in c("EV1", "EV2", "EV3")) {
 ```{r, eval=FALSE}
 ## ---- figure 1 plots ----
 
-mkdir(file.path(fig_directory, "figure_1"))
+dir.create(file.path(fig_directory, "figure_1"), recursive = TRUE, showWarnings = FALSE)
 
 # Coexpression example CDS1 - CDS2
 
@@ -4593,7 +4217,7 @@ mkdir(file.path(fig_directory, "figure_1"))
   ggplot(aes(cds1_exp, cds2_eff)) + 
   geom_point(shape = 21, color = "#121420", fill = "darkgrey", 
                             stroke = 0.2, size = 2) + 
-  geom_smooth(method = "lm", color = "black", se = F) + 
+  geom_smooth(method = "lm", color = "black", se = FALSE) + 
   geom_text(aes(4.5, -0.65, label = .cor)) + 
   scale_x_continuous(expand = c(0, 0)) + 
   scale_y_continuous(limits = c(-1, NA)) + 
@@ -4607,7 +4231,7 @@ plotsaver(file.path(fig_directory, "figure_1"), "fig1b", 3, 3)
 
 .d <- data.table(data.frame(
   readRDS(file.path(result_dir, "sample_scores", 
-                    str_c(.dm, "_default_CvE_PCC_BaCoN_0.05_sample_scores.rds")))))
+                    str_c("23Q2", "_default_CvE_PCC_BaCoN_0.05_sample_scores.rds")))))
 .d <- .d[sample(1:.N, 100000), .(PCC = reference)]
 
 .top_100_pcc <- 0.5202841 # sort(CvE_PCC, decreasing = T)[100]
@@ -4641,7 +4265,7 @@ for (.b_gene in c("CDS2", "CHMP4B")) {
 
     #find genes with interacting with biased genes in top 100 predictions
   .d <- results$all_predictions_23Q2[id == str_c("23Q2_default_CvE_PCC")][
-    order(score, pcc_reference, decreasing = T)][1:100]
+    order(score, pcc_reference, decreasing = TRUE)][1:100]
   .genes <- .d[effect_gene == .b_gene, unique(expression_gene)]
   
   .array <- empty_array(list(.lineages, .genes), 0)
@@ -4650,7 +4274,7 @@ for (.b_gene in c("CDS2", "CHMP4B")) {
     for (.g in .genes) {
       cl_oi <- intersect(rownames(gene_expression), 
                          covariates[lineage == .l, cell_line])
-      .array[.l,.g] <- mean(gene_expression[cl_oi,.g], na.rm = T)}}
+      .array[.l,.g] <- mean(gene_expression[cl_oi,.g], na.rm = TRUE)}}
   
   to_rename <- c("Ovary_Fallopian_Tube" = "Ovary", 
                  "Bladder_Urinary_Tract" = "Bladder urinary", 
@@ -4714,12 +4338,12 @@ for (.b_gene in c("CDS2", "CHMP4B")) {# save heatmaps
   goi <- .d[[.n]]
   cormat <- cor(gene_expression[cl_subset_default,
                                 intersect(goi, expression_genes)], use = pco)
-  cormat[which(lower.tri(cormat, diag = T))] <- NA
-  x <- data.table(which(!is.na(cormat), arr.ind = T), cormat[!is.na(cormat)])
+  cormat[which(lower.tri(cormat, diag = TRUE))] <- NA
+  x <- data.table(which(!is.na(cormat), arr.ind = TRUE), cormat[!is.na(cormat)])
   x <- x[, .(gene1 = rownames(cormat)[row], 
              gene2 = colnames(cormat)[col], 
              cor_val = V2, 
-             set = .n)]}, simplify = F) %>% Reduce(bind_rows, .)
+             set = .n)]}, simplify = FALSE) %>% Reduce(bind_rows, .)
 
 .d[, .(set = fcase(set == "all_top_100", "All top 100", 
                    set == "not_CDS2_CHMP4B", "no CDS2, CHMP4B", 
@@ -4744,10 +4368,10 @@ plotsaver(file.path(fig_directory, "figure_1"), "fig1f", 2.5, 5)
   results$IDs_23Q2$benchmarking[1], 
   results$all_predictions_23Q2, .top, c("predictions", "network"))
 
-.d$predictions[, coexpressed := F][
+.d$predictions[, coexpressed := FALSE][
   effect_gene %in% unique(effect_gene[duplicated(effect_gene)]), 
   coexpressed := flag_coex(expression_gene), by = effect_gene]
-.d$network[, coexpressed := F][
+.d$network[, coexpressed := FALSE][
   effect_gene %in% unique(effect_gene[duplicated(effect_gene)]), 
   coexpressed := flag_coex(expression_gene), by = effect_gene]
 
@@ -4798,7 +4422,7 @@ plotsaver(file.path(fig_directory, "figure_1"),
 
 .pheight <- 6
 
-mkdir(file.path(fig_directory, "figure_2"))
+dir.create(file.path(fig_directory, "figure_2"), recursive = TRUE, showWarnings = FALSE)
 
 .top <- 1000
 
@@ -4811,8 +4435,8 @@ mkdir(file.path(fig_directory, "figure_2"))
 .d$paralogs <- .d$stats %>% 
   melt.data.table(measure.vars = str_c("n_", names(paralog_set_titles)), 
                   variable.name = "paralog_set", 
-                  value.name = "n_paralogs", variable.factor = F, 
-                  value.factor = F)
+                  value.name = "n_paralogs", variable.factor = FALSE, 
+                  value.factor = FALSE)
 
 .d$paralogs[, paralog_set := paralog_set_titles[gsub("n_", "", get("paralog_set"))]]
 
@@ -4925,7 +4549,7 @@ plotsaver(file.path(fig_directory, "figure_2"),
 
 .top <- 1000
 
-mkdir(file.path(fig_directory, "figure_3"))
+dir.create(file.path(fig_directory, "figure_3"), recursive = TRUE, showWarnings = FALSE)
 
 .d <- prepare_predictions_for_plotting(
   results$IDs_23Q2$benchmarking_with_bacon, 
@@ -4937,7 +4561,7 @@ mkdir(file.path(fig_directory, "figure_3"))
 .d$paralogs <- .d$stats %>% 
   melt.data.table(measure.vars = str_c("n_", names(paralog_set_titles)), 
                   variable.name = "paralog_set", 
-                  value.name = "n_paralogs", variable.factor = F, value.factor = F)
+                  value.name = "n_paralogs", variable.factor = FALSE, value.factor = FALSE)
 
 .d$paralogs[, paralog_set := paralog_set_titles[gsub("n_", "", get("paralog_set"))]]
 
@@ -5057,8 +4681,8 @@ plotsaver(file.path(fig_directory, "figure_3"), str_c("fig3f_top_", .top), 2, .p
 
 .d$stats2 <- .d$stats %>% melt.data.table(measure.vars = c("FDR", "n_neighbors"))
 
-.d$stats2[, .(val_mean = mean(value, na.rm = T), 
-             val_sd = sd(value, na.rm = T)), 
+.d$stats2[, .(val_mean = mean(value, na.rm = TRUE), 
+             val_sd = sd(value, na.rm = TRUE)), 
          by = .(name, n_cell_lines, variable)] %>% 
   ggplot(aes(val_mean, name)) + 
   geom_col(aes(fill = name)) + 
@@ -5081,8 +4705,8 @@ plotsaver(file.path(fig_directory, "figure_4"),
 
 .d$stats[, `:=`(paralog_set = paralog_set_titles[paralog_set])]
 
-.d$stats[, .(mean_paralogs = mean(n_paralogs, na.rm = T), 
-             sd_paralogs = sd(n_paralogs, na.rm = T), .N), 
+.d$stats[, .(mean_paralogs = mean(n_paralogs, na.rm = TRUE), 
+             sd_paralogs = sd(n_paralogs, na.rm = TRUE), .N), 
          by = .(name, n_cell_lines, paralog_set)] %>% 
   ggplot(aes(mean_paralogs, name, fill = name, group = n_cell_lines)) + 
   geom_col() + 
@@ -5174,11 +4798,11 @@ for (.n_cls in c(100, 200, 500)) {
 
 .top <- 100
 .fpath <- file.path(fig_directory, "fig4_dynamic_gene_space_heatmaps")
-mkdir(.fpath)
+dir.create(.fpath, recursive = TRUE, showWarnings = FALSE)
 
 .d <- list(stats = prepare_predictions_for_plotting(
   results$IDs_23Q2$dynamic_gene_space, 
-  results$all_predictions_23Q2, .top, "stats", F)$stats %>% 
+  results$all_predictions_23Q2, .top, "stats", FALSE)$stats %>% 
   merge(dynamic_range_combinations[, .(id, n_exp_genes, n_chr_genes)], 
         by.x = "setup", by.y = "id"))
 
@@ -5230,21 +4854,21 @@ for (.m in .d$methods) {
 ha_row <- HeatmapAnnotation(
   "n exp genes" = anno_barplot(
     dynamic_range_combinations[, as.numeric(rev(levels(n_exp_genes)))], 
-    add_numbers = F, 
-    border = F, 
-    axis = F, 
+    add_numbers = FALSE, 
+    border = FALSE, 
+    axis = FALSE, 
     axis_param = list(direction = "reverse")), 
   width = unit(1, "cm"), which = "row")
 
 ha_col <- HeatmapAnnotation(
   "n chr genes" = anno_barplot(
     dynamic_range_combinations[, as.numeric(rev(levels(n_chr_genes)))], 
-    add_numbers = F, 
-    border = F, 
-    axis = F), 
+    add_numbers = FALSE, 
+    border = FALSE, 
+    axis = FALSE), 
   height = unit(1, "cm"), which = "col")
 
-shared_params <- list(cluster_rows = F, cluster_columns = F, 
+shared_params <- list(cluster_rows = FALSE, cluster_columns = FALSE, 
                       rect_gp = gpar(col = "white", lwd = 1), 
                       column_names_gp = gpar(fontsize = 7), 
                       row_names_gp = gpar(fontsize = 7), 
@@ -5253,9 +4877,9 @@ shared_params <- list(cluster_rows = F, cluster_columns = F,
 hm_matrices <- list(
   method_comparison = sapply(
     dimnames(.d$hms)[[4]], 
-    \(.v) {Reduce(cbind, lapply(.d$methods, \(i) .d$hms[,,i,.v]))}, simplify = F), 
+    \(.v) {Reduce(cbind, lapply(.d$methods, \(i) .d$hms[,,i,.v]))}, simplify = FALSE), 
   universe_stats = sapply(dimnames(.d$universe)[[3]], 
-                          \(.v) {.d$universe[,,.v]}, simplify = F))
+                          \(.v) {.d$universe[,,.v]}, simplify = FALSE))
 
 ## Methods_comparison
 
@@ -5270,8 +4894,8 @@ for (.n in names(hm_matrices$method_comparison)) {
   
   .col <- "#560A0A"
   if (grepl("_fc$", .n)) {.col <- "#CE4500"}
-  colpalette <- circlize::colorRamp2(breaks = c(min(.arr, na.rm = T), 
-                                                max(.arr, na.rm = T)), 
+  colpalette <- circlize::colorRamp2(breaks = c(min(.arr, na.rm = TRUE), 
+                                                max(.arr, na.rm = TRUE)), 
                                      c("white", .col))
   
   hm_plt <- do.call(Heatmap, c(list(.arr), 
@@ -5292,8 +4916,8 @@ pdf(file.path(fig_directory, "figure_4", "fig4cde_universe_stats.pdf"),
 for (.n in names(hm_matrices$universe_stats)) {
   
   .arr <- hm_matrices$universe_stats[[.n]]
-  colpalette <- circlize::colorRamp2(breaks = c(min(.arr, na.rm = T), 
-                                                max(.arr, na.rm = T)), 
+  colpalette <- circlize::colorRamp2(breaks = c(min(.arr, na.rm = TRUE), 
+                                                max(.arr, na.rm = TRUE)), 
                                      c("white", "#003958"))
   
   hm_plt <- do.call(Heatmap, c(list(.arr), 
@@ -5363,14 +4987,14 @@ fig5_data <- list()
 fig5_data$linreg_top_preds <- prepare_predictions_for_plotting(
   results$IDs_23Q2$benchmarking[12], results$all_predictions_23Q2, 5000)$predictions
 
+# Former cache: file.path(cache_filepath, "23Q2_default_CvE_linreg_matrix_eff1_exp2.lineage.rds")
 lm_matrix_lineage_complete <- build_lm_matrix(
   rownames = colnames(gene_expression_complete), 
   colnames = colnames(chronos_complete), 
   files_needed = chunk_definition[, name], 
   filepath = file.path(
     large_cache_filepath, 
-    str_c(.dm, "_linear_regression_new_and_clean"), "eff1_exp2.lineage")) %>% 
-  cacheR("23Q2_default_CvE_linreg_matrix_eff1_exp2.lineage", cache_filepath)
+    str_c("23Q2", "_linear_regression_new_and_clean"), "eff1_exp2.lineage"))
 
 fig5_data$linreg_all_scores <- lm_matrix_lineage_complete %>% 
   melt_array_to_dt("expression_gene", "effect_gene", "mlog10_pval")
@@ -5378,7 +5002,7 @@ fig5_data$linreg_all_scores <- lm_matrix_lineage_complete %>%
 fig5_data$linreg_all_scores[, `:=`(pcc_reference = as.vector(CvE_PCC))]
 
 fig5_data$linreg_all_scores <- fig5_data$linreg_all_scores[
-  order(mlog10_pval, pcc_reference, decreasing = T)]
+  order(mlog10_pval, pcc_reference, decreasing = TRUE)]
 
 fig5_data$linreg_all_scores[, `:=`(
   rank = .I, 
@@ -5402,16 +5026,16 @@ fig5_data$linreg_FDR_comparison[, FDR := prediction_FDR(
 fig5_data$FDR_cutoff_lines <- c(sapply(c(0.05, 0.1, 0.2), \(.fdr) {
   fig5_data$linreg_FDR_comparison[
     FDR <= .fdr, .(facet = "FDR", FDR = .fdr, 
-                   mlog10_pval = min(mlog10_pval, na.rm = T))]}, simplify = F), 
+                   mlog10_pval = min(mlog10_pval, na.rm = TRUE))]}, simplify = FALSE), 
   sapply(c(0.05, 0.1, 0.2), \(.fdr) {
     fig5_data$linreg_all_scores[
       FDR_BH <= .fdr, .(facet = "FDR_BH", 
-                        FDR = .fdr, mlog10_pval = min(mlog10_pval, na.rm = T))]
-  }, simplify = F), 
+                        FDR = .fdr, mlog10_pval = min(mlog10_pval, na.rm = TRUE))]
+  }, simplify = FALSE), 
   sapply(c(0.05, 0.1, 0.2), \(.fdr) {
     fig5_data$linreg_all_scores[
       FDR_bonf <= .fdr, .(facet = "FDR_bonf", FDR = .fdr, 
-                          mlog10_pval = min(mlog10_pval, na.rm = T))]}, simplify = F)
+                          mlog10_pval = min(mlog10_pval, na.rm = TRUE))]}, simplify = FALSE)
 ) %>% rbindlist()
 
 
@@ -5468,7 +5092,7 @@ plotsaver(file.path(fig_directory, "figure_5"),
 
 for (.top in c(100, 1000)) {
   
-  fig5_data$linreg_FDR_comparison[, coexpressed := F][
+  fig5_data$linreg_FDR_comparison[, coexpressed := FALSE][
     effect_gene %in% unique(effect_gene[duplicated(effect_gene)]), 
     coexpressed := flag_coex(expression_gene), by = effect_gene]
   
@@ -5534,7 +5158,7 @@ plotsaver(file.path(fig_directory, "figure_5"),
   levels = str_c(c("0 - 10", "10 - 20", "20 - 30", "30 - 40", "40 - 50", 
                    "50 - 60", "60 - 70", "70 - 80", "80 - 90", "90 - 100")))]
 
-.d2 <- merge(results$hq_predictions_23Q2_fdr_0.5, .d, by = "sorted_pair", all.x = T)
+.d2 <- merge(results$hq_predictions_23Q2_fdr_0.5, .d, by = "sorted_pair", all.x = TRUE)
 
 
 merge(.d[, .(total_pairs = .N), by = ident_bin], 
@@ -5593,7 +5217,7 @@ for (.c1 in chromosomes_oi) {
       
       FC = (.buffer_preds/1000) / (.all_pairs/gene_space), 
       pval = phyper(q = .buffer_preds - 1, m = .all_bufferings, k = 1000, 
-                    n = gene_space - .all_bufferings, lower.tail = F))}}
+                    n = gene_space - .all_bufferings, lower.tail = FALSE))}}
 
 .d <- copy(Reduce(bind_rows, .d))
 .d[, `:=`(fdr = p.adjust(pval, method = "BH"), LFC = log2(FC))]
@@ -5765,9 +5389,9 @@ dev.off()
 .d <- results$hq_predictions_23Q2_fdr_0.5[, .(gene1 = effect_gene, 
                                               gene2 = expression_gene, ensembl)] %>% 
   merge(gene_database[, .(gene1 = symbol, chr1 = chromosome, start1 = start, 
-                          end1 = end)], by ="gene1", all.x = T, sort = F) %>% 
+                          end1 = end)], by ="gene1", all.x = TRUE, sort = FALSE) %>% 
   merge(gene_database[, .(gene2 = symbol, chr2 = chromosome, start2 = start, 
-                          end2 = end)], by = "gene2", all.x = T, sort = F)
+                          end2 = end)], by = "gene2", all.x = TRUE, sort = FALSE)
 
 .d <- .d[, .(type = fcase(
   ensembl & chr1 == chr2, "Syntenic & paralogs", 
@@ -5799,7 +5423,7 @@ plotsaver(.fpath, "fig5g_hq_set_bars", 4, 2)
            ncRNAs = prepare_predictions_for_plotting(
              results$IDs_24Q2$ncRNAs, 
              results$all_predictions_24Q2, 5000, "predictions", 
-             include_FDR = F)$predictions)
+             include_FDR = FALSE)$predictions)
 
 .d$ncRNAs <- .d$ncRNAs[score >= .d$hq_predictions[, tail(score, 1)]]
 
@@ -5809,8 +5433,8 @@ plotsaver(.fpath, "fig5g_hq_set_bars", 4, 2)
                          c("exp_chr", "exp_pos", "exp_chr_arm", "eff_chr", 
                            "eff_pos", "eff_chr_arm", "distance", 
                            "proximity", "proximity_class"))] %>% 
-  merge(exp_gene_info_all, by = "expression_gene", all.x = T, sort = F) %>% 
-  merge(eff_gene_info_all, by = "effect_gene", all.x = T, sort = F)
+  merge(exp_gene_info_all, by = "expression_gene", all.x = TRUE, sort = FALSE) %>% 
+  merge(eff_gene_info_all, by = "effect_gene", all.x = TRUE, sort = FALSE)
 
 .d$ncRNAs[exp_chr_arm == eff_chr_arm, distance := abs(exp_pos - eff_pos)]
 .d$ncRNAs[, `:=`(proximity = exp_chr_arm == eff_chr_arm & distance <= proximity_threshold)]
@@ -5864,7 +5488,7 @@ draw_circos_plot(prepare_circos_data_from_predictions(
             .(lwd = 0.75, 
               color = fcase(eff_chr == exp_chr, "#4575B4", 
                             eff_chr != exp_chr, "#ABD9E9"))], 
-  add_labels = F)
+  add_labels = FALSE)
 
 dev.off()
 
@@ -5880,7 +5504,7 @@ dev.off()
 .d$paralogs <- .d$stats %>% 
   melt.data.table(measure.vars = str_c("n_", names(paralog_set_titles)), 
                   variable.name = "paralog_set", value.name = "n_paralogs", 
-                  variable.factor = F, value.factor = F)
+                  variable.factor = FALSE, value.factor = FALSE)
 
 .d$paralogs[, paralog_set := paralog_set_titles[gsub("n_", "", get("paralog_set"))]]
 
@@ -6001,11 +5625,11 @@ plotsaver(file.path(fig_directory, "reviewer_response_other_correction_factors")
 
 
 
-.d$predictions[, tie := fcase(score %in% sort(unique(score), decreasing = T)[1], "1st tie", 
-                  score %in% sort(unique(score), decreasing = T)[2], "2nd tie", 
-                  score %in% sort(unique(score), decreasing = T)[3], "3rd tie", 
-                  score %in% sort(unique(score), decreasing = T)[4], "4th tie", 
-                  score %in% sort(unique(score), decreasing = T)[5], "5th tie"), by = .(id, BaCoN_th)]
+.d$predictions[, tie := fcase(score %in% sort(unique(score), decreasing = TRUE)[1], "1st tie", 
+                  score %in% sort(unique(score), decreasing = TRUE)[2], "2nd tie", 
+                  score %in% sort(unique(score), decreasing = TRUE)[3], "3rd tie", 
+                  score %in% sort(unique(score), decreasing = TRUE)[4], "4th tie", 
+                  score %in% sort(unique(score), decreasing = TRUE)[5], "5th tie"), by = .(id, BaCoN_th)]
 
 .d$predictions[(!is.na(tie)), .N, by = .(tie, id, BaCoN_th)] %>% 
   ggplot(aes(BaCoN_th, N, fill = tie)) + 
@@ -6027,7 +5651,7 @@ plotsaver(file.path(fig_directory, "reviewer_response_other_correction_factors")
 #                                        predictions = results$all_predictions_23Q2, 1000)$predictions
 
 # From R/rr_other_correction_factor_panels.R:
-if (F) {
+if (FALSE) {
   shared_elements <- list(
     theme(legend.position = "bottom",
           legend.title = element_blank(),
@@ -6105,7 +5729,7 @@ if (F) {
             str_c("coex_histogram_top_", .top), 3, .pheight)
 
   .d$z_scores <- .d$stats %>%
-    melt.data.table(measure.vars = grep("z_sc", names(.d$stats), value = T),
+    melt.data.table(measure.vars = grep("z_sc", names(.d$stats), value = TRUE),
                     variable.name = "z_score_bin")
 
   .d$z_scores[, z_score_bin := factor(
@@ -6138,7 +5762,7 @@ if (F) {
 # R/3_FDR_curves.R
 .top <- 1000
 
-mkdir(file.path(fig_directory, "reviewer_response_FDR_curves"))
+dir.create(file.path(fig_directory, "reviewer_response_FDR_curves"), recursive = TRUE, showWarnings = FALSE)
 
 .d <- list(fig2 = prepare_predictions_for_plotting(
   results$IDs_23Q2$benchmarking, 
@@ -6158,7 +5782,7 @@ for (.n in names(.d)) {
     save_col = (ensembl | ohnologs | anvar | anvar_standard | ito | gemini | 
                   thompson | proximity == "self-addiction"), 
     proximity_col = (proximity == "same arm, <10mbp"), 
-    coex_z_score = 3, verbose = F), 
+    coex_z_score = 3, verbose = FALSE), 
     FDR_alternative = prediction_FDR(
       exp_gene_col = expression_gene, 
       eff_gene_col = effect_gene, 
@@ -6166,14 +5790,14 @@ for (.n in names(.d)) {
       save_col = (ensembl | ohnologs | anvar | anvar_standard | ito | gemini | 
                     thompson | proximity == "self-addiction"), 
       proximity_col = (proximity == "same arm, <10mbp"), 
-      coex_z_score = 3, verbose = F), 
+      coex_z_score = 3, verbose = FALSE), 
     FDR_all_non_FP = prediction_FDR(
       exp_gene_col = expression_gene, 
       eff_gene_col = effect_gene, 
       save_col = (ensembl | ohnologs | anvar | anvar_standard | ito | gemini | 
                     thompson | proximity == "self-addiction"), 
       proximity_col = (proximity == "same arm, <10mbp"), 
-      coex_z_score = 3, verbose = F)), by = id]}
+      coex_z_score = 3, verbose = FALSE)), by = id]}
 
 
 # Fig 2
@@ -6270,10 +5894,10 @@ plotsaver(file.path(fig_directory, "reviewer_response_FDR_curves"),
   x <- prepare_predictions_for_plotting(
     .d[id == .id], results$all_predictions_23Q2, .top)$predictions
   
-  x[, coexpressed := F][
+  x[, coexpressed := FALSE][
     effect_gene %in% unique(effect_gene[duplicated(effect_gene)]), 
     coexpressed := flag_coex(expression_gene), by = .(id, name, effect_gene)]
-}, simplify = F) %>% rbindlist()
+}, simplify = FALSE) %>% rbindlist()
 
 
 
@@ -6290,7 +5914,7 @@ plotsaver(file.path(fig_directory, "reviewer_response_FDR_curves"),
   melt.data.table(
     measure.vars = c("ensembl", "anvar", str_c("z_l", 0:3), "self_association", 
                      "coexpressed", "proximity", "hq"), 
-    variable.factor = F, value.factor = F)
+    variable.factor = FALSE, value.factor = FALSE)
 
 .dx[, variable := c(
   "ensembl" = "Ensembl paralogs", 
@@ -6553,7 +6177,7 @@ fig_data <- prepare_predictions_for_plotting(
 fig_data$paralogs <- fig_data$stats %>% 
   melt.data.table(measure.vars = str_c("n_", names(paralog_set_titles)), 
                   variable.name = "paralog_set", value.name = "n_paralogs", 
-                  variable.factor = F, value.factor = F)
+                  variable.factor = FALSE, value.factor = FALSE)
 
 fig_data$paralogs[, paralog_set := paralog_set_titles[gsub("n_", "", get("paralog_set"))]]
 
@@ -6653,7 +6277,7 @@ plotsaver(file.path(fig_directory, "reviewer_response_other_datatypes"),
 
 
 fig_data$z_scores <- fig_data$stats %>% 
-  melt.data.table(measure.vars = grep("z_sc", names(fig_data$stats), value = T), 
+  melt.data.table(measure.vars = grep("z_sc", names(fig_data$stats), value = TRUE), 
                   variable.name = "z_score_bin")
 
 
@@ -6698,22 +6322,26 @@ buffering <- empty_array(list(expression_genes, chronos_genes, c("PCC", "Cholesk
 for (.n in names(.d)) {
   message(.n)
   buffering[,,.n] <- readRDS(.d[[.n]])
-  buffering[,,str_c(.n, "_z")] <- (buffering[,,.n] - mean(buffering[,,.n], na.rm = T)) / sd(buffering[,,.n], na.rm = T)}
+  buffering[,,str_c(.n, "_z")] <- (buffering[,,.n] - mean(buffering[,,.n], na.rm = TRUE)) / sd(buffering[,,.n], na.rm = TRUE)}
 
 
 coessentiality <- empty_array(list(chronos_genes, chronos_genes, c("PCC", "Cholesky", "PCA", "ComBat", 
                                                                    "PCC_z", "Cholesky_z", "PCA_z", "ComBat_z"
 )))
 
-coessentiality[,,"PCC"] <- cor(chronos, use = pco) %>% cacheR(str_c(.dm, "_default_CoEss_PCC"), cache_filepath)
-coessentiality[,,"Cholesky"] <- cor(t(whitening::whiten(t(chronos), method = .m)), use = pco) %>% cacheR(str_c(.dm, "_default_CoEss_PCC_whitening_Cholesky"), cache_filepath)
-coessentiality[,,"PCA"] <- cor(t(whitening::whiten(t(chronos), method = .m)), use = pco) %>% cacheR(str_c(.dm, "_default_CoEss_PCC_whitening_PCA"), cache_filepath)
-coessentiality[,,"ComBat"] <- cor(combat_correction(chronos, "lineage"), use = pco) %>% cacheR(str_c(.dm, "_default_CoEss_PCC_ComBat_lineage"), cache_filepath)
+# Former cache: file.path(cache_filepath, "23Q2_default_CoEss_PCC.rds")
+coessentiality[,,"PCC"] <- cor(chronos, use = pco)
+# Former cache: file.path(cache_filepath, "23Q2_default_CoEss_PCC_whitening_Cholesky.rds")
+coessentiality[,,"Cholesky"] <- cor(t(whitening::whiten(t(chronos), method = .m)), use = pco)
+# Former cache: file.path(cache_filepath, "23Q2_default_CoEss_PCC_whitening_PCA.rds")
+coessentiality[,,"PCA"] <- cor(t(whitening::whiten(t(chronos), method = .m)), use = pco)
+# Former cache: file.path(cache_filepath, "23Q2_default_CoEss_PCC_ComBat_lineage.rds")
+coessentiality[,,"ComBat"] <- cor(combat_correction(chronos, "lineage"), use = pco)
 
 for (.n in c("PCC", "Cholesky", "PCA", "ComBat")) {
   message(.n)
-  coessentiality[,,.n][lower.tri(coessentiality[,,.n], diag = T)] <- NA
-  coessentiality[,,str_c(.n, "_z")] <- (coessentiality[,,.n] - mean(coessentiality[,,.n], na.rm = T)) / sd(coessentiality[,,.n], na.rm = T)
+  coessentiality[,,.n][lower.tri(coessentiality[,,.n], diag = TRUE)] <- NA
+  coessentiality[,,str_c(.n, "_z")] <- (coessentiality[,,.n] - mean(coessentiality[,,.n], na.rm = TRUE)) / sd(coessentiality[,,.n], na.rm = TRUE)
 }
 
 .d <- list(top_buffering_pairs = prepare_predictions_for_plotting(
@@ -6721,8 +6349,8 @@ for (.n in c("PCC", "Cholesky", "PCA", "ComBat")) {
   results$all_predictions_23Q2, 10)$predictions[, .(expression_gene, effect_gene, sorted_pair, score)], 
   top_coess_pairs = collect_predictions(coessentiality[,,"PCC"], pairs = 10)[, .(expression_gene, effect_gene, sorted_pair, score)])
 
-.d$top_coess_pairs[, `:=`(sorted_pair = fct_reorder(sorted_pair, score, .desc = T))]
-.d$top_buffering_pairs[, `:=`(sorted_pair = fct_reorder(sorted_pair, score, .desc = T))]
+.d$top_coess_pairs[, `:=`(sorted_pair = fct_reorder(sorted_pair, score, .desc = TRUE))]
+.d$top_buffering_pairs[, `:=`(sorted_pair = fct_reorder(sorted_pair, score, .desc = TRUE))]
 
 .d$top_buffering_pairs <- sapply(c("PCC", "Cholesky", "PCA", "ComBat"), \(.n) {
   .d$top_buffering_pairs[, .(expression_gene, 
@@ -6731,7 +6359,7 @@ for (.n in c("PCC", "Cholesky", "PCA", "ComBat")) {
                              variable = factor(.n, levels = c("PCC", "ComBat", "Cholesky", "PCA")), 
                              value = mapply(\(.g1, .g2) {buffering[.g1,.g2,.n]}, expression_gene, effect_gene), 
                              z_score = mapply(\(.g1, .g2) {buffering[.g1,.g2,str_c(.n, "_z")]}, expression_gene, effect_gene))]
-}, simplify = F) %>% rbindlist()
+}, simplify = FALSE) %>% rbindlist()
 
 
 .d$top_coess_pairs <- sapply(c("PCC", "Cholesky", "PCA", "ComBat"), \(.n) {
@@ -6741,10 +6369,10 @@ for (.n in c("PCC", "Cholesky", "PCA", "ComBat")) {
                          variable = factor(.n, levels = c("PCC", "ComBat", "Cholesky", "PCA")), 
                          value = mapply(\(.g1, .g2) {coessentiality[.g1,.g2,.n]}, expression_gene, effect_gene), 
                          z_score = mapply(\(.g1, .g2) {coessentiality[.g1,.g2,str_c(.n, "_z")]}, expression_gene, effect_gene))]
-}, simplify = F) %>% rbindlist()
+}, simplify = FALSE) %>% rbindlist()
 
-.d$buff_cor <- cor(data.frame(sapply(c("PCC", "ComBat", "Cholesky", "PCA"), \(.) {as.vector(buffering[,,.])}, simplify = F)), use = pco)
-.d$coess_cor <- cor(data.frame(sapply(c("PCC", "ComBat", "Cholesky", "PCA"), \(.) {as.vector(coessentiality[,,.])}, simplify = F)), use = pco)
+.d$buff_cor <- cor(data.frame(sapply(c("PCC", "ComBat", "Cholesky", "PCA"), \(.) {as.vector(buffering[,,.])}, simplify = FALSE)), use = pco)
+.d$coess_cor <- cor(data.frame(sapply(c("PCC", "ComBat", "Cholesky", "PCA"), \(.) {as.vector(coessentiality[,,.])}, simplify = FALSE)), use = pco)
 
 .fpath <- file.path(fig_directory, "supplementary_figures", "Cholesky against PCA")
 
@@ -6783,7 +6411,7 @@ plotsaver(.fpath, "Top_coessential_pairs_z_score")
 
 
 mapply(\(.m1, .m2) {data.table(methods = str_c(.m1, " ~ ", .m2), 
-                               cor = .d$buff_cor[.m1,.m2])}, "PCC", c("ComBat", "Cholesky", "PCA"), SIMPLIFY = F) %>% 
+                               cor = .d$buff_cor[.m1,.m2])}, "PCC", c("ComBat", "Cholesky", "PCA"), SIMPLIFY = FALSE) %>% 
   rbindlist() %>% 
   ggplot(aes(cor, factor(methods, levels = str_c("PCC ~ ", c("ComBat", "Cholesky", "PCA"))))) + geom_col() + 
   labs(x = "Global Buffering Correlation") + 
@@ -6792,7 +6420,7 @@ mapply(\(.m1, .m2) {data.table(methods = str_c(.m1, " ~ ", .m2),
 plotsaver(.fpath, "global_correlation_buffering", 3, 3)
 
 mapply(\(.m1, .m2) {data.table(methods = str_c(.m1, " ~ ", .m2), 
-                               cor = .d$coess_cor[.m1,.m2])}, "PCC", c("ComBat", "Cholesky", "PCA"), SIMPLIFY = F) %>% rbindlist() %>% 
+                               cor = .d$coess_cor[.m1,.m2])}, "PCC", c("ComBat", "Cholesky", "PCA"), SIMPLIFY = FALSE) %>% rbindlist() %>% 
   ggplot(aes(cor, factor(methods, levels = str_c("PCC ~ ", c("ComBat", "Cholesky", "PCA"))))) + geom_col() + 
   labs(x = "Global Coessentiality Correlation") + 
   theme(axis.title.y = element_blank())
@@ -6822,7 +6450,7 @@ job({
         name = .n, 
         score = f1$matrix[.i], 
         ref = f1$reference[.i]), 
-        all_predictions[[.n]][order(score, pcc_reference, decreasing = T)][
+        all_predictions[[.n]][order(score, pcc_reference, decreasing = TRUE)][
           1:.top, .(name = .n, score, ref = pcc_reference)]))
       sample_scores[, top_pred := score >= th]
       sample_scores[(top_pred), z_score := z_score_binning(
@@ -6843,11 +6471,11 @@ job({
         geom_point(data = sample_scores[(top_pred)], 
                    aes(fill = z_score), stroke = 0, shape = 21, size = 3) + 
         scale_x_continuous(
-          limits = sample_scores[, c(-max(abs(ref), na.rm = T), 
-                                     max(abs(ref), na.rm = T))]) + 
+          limits = sample_scores[, c(-max(abs(ref), na.rm = TRUE), 
+                                     max(abs(ref), na.rm = TRUE))]) + 
         scale_y_continuous(
-          limits = sample_scores[, c(-max(abs(score), na.rm = T), 
-                                     max(abs(score), na.rm = T))]) + 
+          limits = sample_scores[, c(-max(abs(score), na.rm = TRUE), 
+                                     max(abs(score), na.rm = TRUE))]) + 
         labs(title = info[name == .n, description], 
              x = "Reference PCC", 
              y = "Corrected score") + 
@@ -6875,7 +6503,7 @@ job({
                        set %in% c("anvar", "anvar_meta", "ito", "thompson"), 
                        "Experimental"))]
 
-.d %>% ggplot(aes(fct_reorder(label, hits, .desc = T), hits)) + 
+.d %>% ggplot(aes(fct_reorder(label, hits, .desc = TRUE), hits)) + 
   ptheme + 
   geom_col() + 
   labs(x = "Paralog set", y = "# pairs in gene space") + 
@@ -6887,11 +6515,11 @@ plotsaver(.fpath, "paralog_set_sizes")
 
 # runtime plot 
 
-.fpath <- file.path("figures", "supplementary"); mkdir(.fpath)
+.fpath <- file.path("figures", "supplementary"); dir.create(.fpath, recursive = TRUE, showWarnings = FALSE)
 
 d <- Reduce(bind_rows, lapply(
   list.files(file.path(cache$main, "runtimes"), pattern = ".rds$", 
-             full.names = T), readRDS))
+             full.names = TRUE), readRDS))
 d[, c("dim", "timediff", "out_na_perc") := lapply(.SD, as.numeric), 
   .SDcols = c("dim", "timediff", "out_na_perc")]
 d[, c("dim2", "n_cores") := .(sqrt(dim), factor(n_cores))]
@@ -6902,7 +6530,7 @@ d[, c("ymin", "ymax") := .(mean_time - sd_time, mean_time + sd_time)]
 p <- d[mean_time < 60] %>% 
   ggplot(aes(dim2, mean_time, color = th, group = th)) + ptheme + 
   geom_point() + 
-  geom_line() + geom_smooth(se = F) + 
+  geom_line() + geom_smooth(se = FALSE) + 
   geom_errorbar(aes(ymin = ymin, ymax = ymax)) +
   scale_color_viridis_d(option = "C", begin = 0.2, end = 0.8) + 
   theme(legend.position = "bottom", 
@@ -6937,7 +6565,7 @@ plotsaver(.fpath, "runtime", 9, 4)
 
 
 prec_recall_test <- readRDS(file.path(cache$results_summary_stats, "23Q2_CvE_PCC_full_summary_stats_pos.rds"))$top_scores[, .(expression_gene, effect_gene, sorted_pair, score)]
-prec_recall_test[, `:=`(prediction = c(rep(T, 500), rep(F, 500)), paralog = sorted_pair %in% paralog_pairs$ensembl, ryan_SL = factor(sorted_pair %in% paralog_pairs$ryan2021_SL))]
+prec_recall_test[, `:=`(prediction = c(rep(TRUE, 500), rep(FALSE, 500)), paralog = sorted_pair %in% paralog_pairs$ensembl, ryan_SL = factor(sorted_pair %in% paralog_pairs$ryan2021_SL))]
 
 prec_recall_test
 
@@ -6985,7 +6613,7 @@ ryan_data$cl_oi <- (Reduce(intersect, list(rownames(ryan_data$dependency), rowna
 
 str(ryan_data)
 
-l(ryan_data$cl_oi)
+length(ryan_data$cl_oi)
 
 ```
 
@@ -6997,7 +6625,7 @@ predictions_of_interest <- list(
   linreg = all_predictions[["23Q2_CvE_linreg_full_eff1_exp2.lineage"]][1:500, .(sorted_pair, method = "lm")])
 predictions_of_interest$diff <- data.table(sorted_pair = setdiff(predictions_of_interest$BaCoN$sorted_pair, predictions_of_interest$linreg$sorted_pair), method = "diff")
 
-predictions_of_interest <- Reduce(bind_rows, predictions_of_interest) %>% merge(gemini_predictions, by.x = "sorted_pair", by.y = "gene_pair", all.x = T)
+predictions_of_interest <- Reduce(bind_rows, predictions_of_interest) %>% merge(gemini_predictions, by.x = "sorted_pair", by.y = "gene_pair", all.x = TRUE)
 predictions_of_interest[, paralog := sorted_pair %in% paralog_pairs$ensembl]
 str(predictions_of_interest)
 
@@ -7052,7 +6680,7 @@ d
 
 ```{r, eval=FALSE}
 x <- d[, `diag<-`(cor(.SD, method = "spearman", use = pco), NA), .SDcols = c("A2_status_coef", "log10.pval", "my_r_squared", "my.log10.pval", "my.log10.pval.20Q2", "my_r_squared_20Q2")]
-pheatmap(x, display_numbers = T)
+pheatmap(x, display_numbers = TRUE)
 
 
 d %>% ggplot(aes(A2_status_p, my_r_squared)) + geom_point() + labs(caption = d[, cor(A2_status_coef, my_r_squared, use = pco)])
@@ -7068,17 +6696,17 @@ summary(lm(g1_effect ~ g2_status + lineage, prepare_model_data_20Q2("ABCA1", "AB
 
 ```{r, eval=FALSE}
 
-potential_bias_genes <- results$hq_predictions_23Q2[, names(sort(table(effect_gene), decreasing = T)[1:10])]
+potential_bias_genes <- results$hq_predictions_23Q2[, names(sort(table(effect_gene), decreasing = TRUE)[1:10])]
 
 potential_bias_genes
 
 ```
 
 ```{r, eval=FALSE}
-.fpath <- file.path(large_cache_filepath, str_c(.dm, "_whitening"))
-prediction_matrices <- list(PCC = readRDS(file.path(cache_filepath, str_c(.dm, "_default_CvE_PCC.rds"))), 
-                            Cholesky = readRDS(file.path(.fpath, str_c(.dm, "_default_CvE_PCC_whiten.Cholesky.rds"))))
-prediction_matrices$Cholesky_BaCoN <- BaCoN(prediction_matrices$Cholesky, cache_fpath = file.path(.fpath, str_c(.dm, "_default_CvE_BaCoN_0.05_whiten.Cholesky")))$matrix
+.fpath <- file.path(large_cache_filepath, str_c("23Q2", "_whitening"))
+prediction_matrices <- list(PCC = readRDS(file.path(cache_filepath, str_c("23Q2", "_default_CvE_PCC.rds"))), 
+                            Cholesky = readRDS(file.path(.fpath, str_c("23Q2", "_default_CvE_PCC_whiten.Cholesky.rds"))))
+prediction_matrices$Cholesky_BaCoN <- BaCoN(prediction_matrices$Cholesky, cache_fpath = file.path(.fpath, str_c("23Q2", "_default_CvE_BaCoN_0.05_whiten.Cholesky")))$matrix
 
 str(prediction_matrices)
 ```
@@ -7097,7 +6725,7 @@ str(prediction_matrices)
                           Cholesky = prediction_matrices$Cholesky[potential_partners,.cg], 
                           Cholesky_BaCoN = prediction_matrices$Cholesky_BaCoN[potential_partners,.cg]) %>%
                  melt.data.table(measure.vars = c("PCC", "Cholesky", "Cholesky_BaCoN"), variable.name = "method", value.name = "score")
-             }, simplify = F)
+             }, simplify = FALSE)
 
 str(.d)
 ```

@@ -85,7 +85,7 @@ TopPredEnrichment_DM <- \(x, th) {
                              value.name = "z_score", as.is = T, na.rm = T)
   
   sorted_gene_pairs <- apply(mat_melt[,c("expression_gene", "effect_gene")], 1, 
-                             \(x) str_c(sort(x), collapse = "_"))
+                             \(x) str_c(sort(x), collapse = ";"))
   
   df <- mat_melt %>%
     mutate("sorted_pair" = sorted_gene_pairs) %>%
