@@ -1,0 +1,7 @@
+---
+title: "BaCoN - main 2.0"
+author: "Thomas Rohde"
+date: "2025"
+format: html
+editor: source
+---
