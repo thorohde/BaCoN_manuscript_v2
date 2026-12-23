@@ -598,17 +598,7 @@ melt_array_to_dt <- \(data, row.name = "row",
   data.table(data.frame(output))
 }
 
-## ---- R_functions/mkdir.R ----
-.f <- "mkdir.R"
-#' @export mkdir
 
-## ---- mkdir function ----
-
-mkdir <- \(directory) {
-  if (!base::dir.exists(directory)) {
-    base::dir.create(directory, recursive = TRUE, showWarnings = FALSE)
-  }
-}
 
 ## ---- R_functions/print_md.R ----
 .f <- "print_md.R"
@@ -671,13 +661,12 @@ fig_directory <- "figures_new"; dir.create(fig_directory, recursive = TRUE, show
 perturbseq_filepath <- file.path("D:", "Promotion_databases", "perturbseq_datasets")
 paralog_standards_filepath <- file.path("D:", "Promotion_databases", "paralog_standards")
 
-lm_instructions_fpath <- file.path(large_cache, 
-                                   str_c("23Q2", "_linear_regression_cache_instructions"))
-dir.create(lm_instructions_fpath, recursive = TRUE, showWarnings = FALSE)
+#lm_instructions_fpath <- file.path(large_cache, 
+#                                   str_c("23Q2", "_linear_regression_cache_instructions"))
 
-linreg_filepath <- file.path(large_cache, 
-                             str_c("23Q2", "_linear_regression"))
-dir.create(linreg_filepath, recursive = TRUE, showWarnings = FALSE)
+#linreg_filepath <- file.path(large_cache, 
+#                             str_c("23Q2", "_linear_regression"))
+
 ## ---- generate gene database ----
 
 ncbi <- list(version = "GCF_000001405.40_GRCh38.p14")
@@ -1028,133 +1017,7 @@ for (i in 1:length(expression_chunks_complete)) {
 chunk_definition <- rbindlist(chunk_definition)
 
 chunks_default <- chunk_definition[set == "default", name]
-## ---- linear regression functions ----
 
-generate_model_data <- \(.chronos_gene, .expression_gene, .cl_set, .tag) {
-  
-  .x <- copy(covariates[.cl_set, on = "cell_line"])[
-    , `:=`(g1_effect = chronos_complete[.cl_set,.chronos_gene], 
-           g2_expression = gene_expression_complete[.cl_set,.expression_gene])]
-  
-.x}
-
-get_lm_predictor_pval <- \(.model) {
-  .model$coefficients[["g2_expression","Pr(>|t|)"]]}
-
-get_lm_slope <- \(.model) {
-  .model$coefficients[["g2_expression","Estimate"]]}
-
-
-
-work_on_cache_file <- \(instruction_file, target_file) {
-  
-  instructions <- readRDS(instruction_file)
-  
-  .d <- expand_grid_dt(instructions$expression_genes, 
-                       instructions$chronos_genes, "exp_gene", "chr_gene")
-  .d[, to_compute := instructions$to_compute]
-  .d[exp_gene %in% instructions$genes_to_skip, to_compute := FALSE]
-  
-  .chronos_genes_oi <- .d[(to_compute), unique(get("chr_gene"))]
-  pb <- progress_bar$new(
-    format = "[:bar] :percent  (:current/:total, :tick_rate/s) ETA: :eta", 
-    total = length(.chronos_genes_oi), 
-    width = 75, force = TRUE)
-  
-  for (.chr_goi in .chronos_genes_oi) {
-    .i <- .d[, .I[(to_compute) & chr_gene == .chr_goi]]
-    
-    pb$tick()
-    
-    .models <- mapply(
-      \(.cg, .eg) {
-        lm(formula = instructions$lm_formula, 
-           data = generate_model_data(.chronos_gene = .cg, 
-                                      .expression_gene = .eg, 
-                                      .cl_set = instructions$cell_lines, 
-                                      .tag = instructions$lm_tag)) %>% summary()}, 
-      .d[.i, get("chr_gene")], .d[.i, get("exp_gene")], SIMPLIFY = FALSE)
-    
-    
-    
-    .d[.i, `:=`(predictor_pval = sapply(.models, get_lm_predictor_pval), 
-                predictor_slope = sapply(.models, get_lm_slope))]
-    
-  }
-  
-  saveRDS(.d[, .(exp_gene, chr_gene, predictor_pval, predictor_slope)], target_file)}
-
-
-build_lm_matrix <- \(rownames, colnames, 
-                     files_needed, filepath, 
-                     return_everything = FALSE) {
-  if (return_everything) {print("Returning everything.")}
-  
-  files_found <- gsub(".rds", "", basename(list.files(filepath, ".rds$", full.names = TRUE)))
-  files_available <- intersect(files_needed, files_found)
-  
-  if (all(files_needed %in% files_available)) {
-    message("Cache complete!")
-  } else {
-    message(str_c(length(setdiff(files_needed, files_available)), 
-                  " cache files are missing. Please compute them first."))
-  }
-  
-  message("Generating list of arrays...")
-  
-  small_arrays <- list()
-  pb <- progbar(length(files_available))
-  
-  for (.f in files_available) {
-    .egenes <- chunk_definition[name == .f, unlist(exp_genes)]
-    .cgenes <- chunk_definition[name == .f, unlist(chr_genes)]
-    
-    .data <- readRDS(file.path(filepath, str_c(.f, ".rds")))
-    .check <- .data[, all(exp_gene == rep(.egenes, length(.cgenes))) & 
-                      all(chr_gene == rep(.cgenes, each = length(.egenes)))]
-    
-    .pval_arr <- empty_array(list(.egenes, .cgenes))
-    .slope_arr <- empty_array(list(.egenes, .cgenes))
-    
-    if (.check) {
-      .pval_arr[] <- .data[, get("predictor_pval")]
-      .slope_arr[] <- .data[, get("predictor_slope")]
-    }
-    if (!.check) {
-      message(str_c("The file ", .f, " seems to be out of order."))
-      
-      for (.cg in .cgenes) {
-        .pval_arr[,.cg] <- .data[chr_gene == .cg][
-          .egenes, on = "exp_gene", get("predictor_pval")]
-        .slope_arr[,.cg] <- .data[chr_gene == .cg][
-          .egenes, on = "exp_gene", get("predictor_slope")]}}
-    
-    
-    .output_arr <- -log10(.pval_arr)
-    .i <- which(.slope_arr < 0)
-    .output_arr[.i] <- -.output_arr[.i]
-    
-    small_arrays[[.f]] <- .output_arr
-    pb$tick()
-  }
-  
-  message("Fill complete array...")
-  
-  pb <- progbar(length(files_available))
-  complete_array <- empty_array(list(rownames, colnames))
-  
-  for (.f in files_available) {
-    complete_array[rownames(small_arrays[[.f]]),
-                   colnames(small_arrays[[.f]])] <- small_arrays[[.f]]
-    pb$tick()}
-  
-  
-  
-  if (return_everything) {
-    return(list(small_arrays = small_arrays, 
-                complete_array = complete_array))}
-  if (!return_everything) {return(complete_array)}
-}
 ```
 
 ```{r}
@@ -1170,15 +1033,6 @@ paralog_pairs$ensembl <- paralog_pairs$ensembl %>%
         by.x = "gene2", by.y = "gene", all.x = TRUE)
 
 
-
-# export paralog sets
-
-# dir.create(file.path(cache, "important_gene_pairs"), recursive = TRUE, showWarnings = FALSE)
-# for (.n in names(paralog_pairs)) {
-#   saveRDS(paralog_pairs[[.n]], 
-#           file.path(cache, 
-#                     "important_gene_pairs", 
-#                     str_c("paralog_pairs_", .n, ".rds")))}
 ```
 
 ```{r}
@@ -1881,14 +1735,32 @@ if (TRUE) {
     
     ## ---- linear regression finalization random subsets ----
     
-    if (TRUE) { # requires the linreg cache files with random subsets to be computed. 
+    if (TRUE) {
       # Former cache: file.path(linreg_filepath, "random_cl_subsets_eff1_exp2.lineage", paste0(str_c("23Q2", "default_CvE_linreg_matrix", "eff1_exp2.lineage", .ss, sep = "_"), ".rds"))
-      linreg_array <- build_lm_matrix(
-        rownames = expression_genes, 
-        colnames = chronos_genes, 
-        files_needed = chunk_definition[set == "default", name], 
-        filepath = file.path(linreg_filepath, 
-                             str_c("random_cl_subsets_", "eff1_exp2.lineage"), .ss))
+      # linreg_array <- build_lm_matrix(
+      #   rownames = expression_genes,
+      #   colnames = chronos_genes,
+      #   files_needed = chunk_definition[set == "default", name],
+      #   filepath = file.path(linreg_filepath,
+      #                        str_c("random_cl_subsets_", "eff1_exp2.lineage"), .ss))
+      .prediction <- BufferingPrediction(gene_expression[.subset,], chronos[.subset,],
+                                         cell_line_metadata = covariates)
+      .pairs <- matrix(FALSE, nrow = ncol(expression_matrix(.prediction)),
+                       ncol = ncol(fitness(.prediction)),
+                       dimnames = list(colnames(expression_matrix(.prediction)),
+                                       colnames(fitness(.prediction))))
+      for (.cn in chunk_definition[set == "default", name]) {
+        .exp_genes <- chunk_definition[name == .cn, unlist(exp_genes)]
+        .chr_genes <- chunk_definition[name == .cn, unlist(chr_genes)]
+        .pcc_m <- cor(gene_expression_complete[.subset,.exp_genes],
+                      chronos_complete[.subset,.chr_genes])
+        .selected <- .pcc_m >= mean(.pcc_m, na.rm = TRUE) + sd(.pcc_m, na.rm = TRUE)
+        .exp_keep <- intersect(setdiff(.exp_genes, unexpressed_genes), rownames(.pairs))
+        .chr_keep <- intersect(.chr_genes, colnames(.pairs))
+        .pairs[.exp_keep,.chr_keep] <- .selected[.exp_keep,.chr_keep, drop = FALSE]
+      }
+      .prediction <- linear_regression(.prediction, covariate = "lineage", pairs = .pairs)
+      linreg_array <- regression_results(.prediction)$scores
       
       if (.pred) {
         list(linreg_matrix = linreg_array, ref = CvE_PCC) %>% 
@@ -1990,18 +1862,16 @@ if (TRUE) {
     
   # dynamic gene range linreg
 
-  # The chunks for the entire ("complete") gene space are used to merge a large matrix, 
-  # which is then subsetted along the different levels of chronos and expression 
-  # gene set filtering. 
-
   if (TRUE) {
-    lm_matrix_lineage_complete <- build_lm_matrix(
-      rownames = colnames(gene_expression_complete), 
-      colnames = colnames(chronos_complete), 
-      files_needed = chunk_definition[, name], 
-      filepath = file.path(large_cache, 
-                           str_c("23Q2", "_linear_regression_new_and_clean"), 
-                           "eff1_exp2.lineage"))
+
+    .prediction <- BufferingPrediction(
+      gene_expression_complete[cl_subset_default,],
+      chronos_complete[cl_subset_default,],
+      cell_line_metadata = covariates, match_fitness_genes = FALSE) |>
+      linear_regression(covariate = "lineage")
+    lm_matrix_lineage_complete <- regression_results(.prediction)$scores
+    lm_matrix_lineage_complete[intersect(unexpressed_genes,
+                                         rownames(lm_matrix_lineage_complete)),] <- NA_real_
     
     for (.i in 1:dynamic_range_combinations[, .N]
     ) {
@@ -2020,261 +1890,28 @@ if (TRUE) {
 }
 
 # Linear regression
-if (FALSE & "23Q2" == "23Q2") {
-  ## ---- R/0_generate_linreg_cache_instructions.R ----
 
-  # generate cache instructions
+for (.tag in linreg_models[, tag]) {
+  .covariate <- switch(.tag,
+                       eff1_exp2 = NULL,
+                       eff1_exp2.lineage = "lineage",
+                       eff1_exp2.growthpattern = "growthpattern")
+  .prediction <- BufferingPrediction(gene_expression, chronos,
+                                     cell_line_metadata = covariates) |>
+    linear_regression(covariate = .covariate)
+  linreg_array <- regression_results(.prediction)$scores
 
-  lm_instructions <- list()
-  for (.tag in linreg_models[, tag]) {
-    .fpath <- file.path(lm_instructions_fpath, .tag)
-    
-    for (.cn in chunk_definition[set == "default", name]) {
-      
-      .fname <- str_c("lm_cache_instructions", .tag, .cn, sep = "_")
-      
-      .cl <- cl_subset_default
-      .to_skip <- unexpressed_genes
-      
-      # Former cache: file.path(.fpath, paste0(.fname, ".rds"))
-      lm_instructions[[file.path(.fpath, paste0(.fname, ".rds"))]] <- list(
-        chunk_name = .cn, 
-        genes_to_skip = .to_skip, 
-        cell_lines = .cl, 
-        to_compute = TRUE, 
-        lm_tag = .tag, 
-        lm_formula = linreg_models[tag == .tag, formula], 
-        expression_genes = chunk_definition[name == .cn, unlist(exp_genes)], 
-        chronos_genes = chunk_definition[name == .cn, unlist(chr_genes)])
-    }
-    
-    # for lineage, we need the entire gene space
-    
-    if (.tag == "eff1_exp2.lineage") {
-      for (.cn in chunk_definition[, name]) {
-        
-        .fname <- str_c("lm_cache_instructions", .tag, .cn, sep = "_")
-        # Former cache: file.path(.fpath, paste0(.fname, ".rds"))
-        lm_instructions[[file.path(.fpath, paste0(.fname, ".rds"))]] <- list(
-          chunk_name = .cn, 
-          genes_to_skip = unexpressed_genes, 
-          cell_lines = cl_subset_default, 
-          to_compute = TRUE, 
-          lm_tag = .tag, 
-          lm_formula = linreg_models[tag == .tag, formula], 
-          expression_genes = chunk_definition[name == .cn, unlist(exp_genes)], 
-          chronos_genes = chunk_definition[name == .cn, unlist(chr_genes)])
-      }}}
-
-  # generate cache instructions for random cell line subsets:
-
-  .tag <- "eff1_exp2.lineage"
-
-  .pb <- progbar(length(cl_subsets$random))
-
-  for (.n in names(cl_subsets$random)) {
-    .pb$tick()
-    .fpath <- file.path(lm_instructions_fpath, 
-                        str_c("random_cl_subsets", .tag, sep = "_"), .n)
-    
-    for (.cn in chunk_definition[set == "default", name]) {
-      
-      .fname <- str_c("lm_cache_instructions", .tag, .n, .cn, sep = "_")
-      
-      .exp_genes <- chunk_definition[name == .cn, unlist(exp_genes)]
-      .chr_genes <- chunk_definition[name == .cn, unlist(chr_genes)]
-      .subset <- cl_subsets$random[[.n]]
-      
-      .pcc_m <- cor(gene_expression_complete[.subset,.exp_genes], 
-                      chronos_complete[.subset,.chr_genes])
-        
-      # Former cache: file.path(.fpath, paste0(.fname, ".rds"))
-      lm_instructions[[file.path(.fpath, paste0(.fname, ".rds"))]] <- list(
-          chunk_name = .cn, 
-          genes_to_skip = unexpressed_genes, 
-          cell_lines = cl_subsets$random[[.n]], 
-          to_compute = as.vector(.pcc_m >= mean(.pcc_m, na.rm = TRUE) + 1 * sd(.pcc_m, na.rm = TRUE)), 
-          lm_tag = .tag, 
-          lm_formula = linreg_models[tag == .tag, formula], 
-          expression_genes = .exp_genes, 
-          chronos_genes = .chr_genes)
-      }}
-  ## ---- R/1_linear_regression_computation.R ----
-  ## ---- linear regression computation ----
-
-  .pred <- FALSE
-
-  if (TRUE) {
-    for (.tag in linreg_models[, tag]) {
-      
-      .fpath <- file.path(linreg_filepath, .tag)
-      dir.create(.fpath, recursive = TRUE, showWarnings = FALSE)
-      for (n_jobs in 1) {
-        job({
-          .shuffled_chunks <- chunk_definition[set == "default"][sample(1:.N)]
-          
-          
-          if (.tag == "eff1_exp2.lineage") {
-            # For Linear regression + lineage: Compute raw matrix for dynamic 
-            # gene space. Required for dynamic gene space heatmaps
-            .shuffled_chunks <- chunk_definition[sample(1:.N)]
-          }
-          
-          for (.cn in .shuffled_chunks[, name]) {
-            message(.cn)
-            instruction_file <- file.path(
-              lm_instructions_fpath, .tag, 
-              str_c("lm_cache_instructions_",.tag, "_", .cn, ".rds"))
-            
-            target_file <- file.path(.fpath, str_c(.cn, ".rds"))
-            
-            if (!file.exists(target_file)) {
-              work_on_cache_file(instruction_file = instruction_file, 
-                                 target_file = target_file)
-            }}
-          job::export("none")}, 
-          packages = c("data.table", "progress", "job", "tidyverse"), 
-          import = c(.fpath, lm_instructions_fpath, .n, 
-                     expand_grid_dt, 
-                     generate_model_data, 
-                     get_lm_predictor_pval, 
-                     get_lm_slope, 
-                     work_on_cache_file, 
-                     linreg_models, cl_subsets, 
-                     covariates, 
-                     chronos_complete, 
-                     gene_expression_complete, 
-                     loss_status_complete, 
-                     copy_numbers_complete, 
-                     methylation_complete, 
-                     methylation_complete_cat, 
-                     .tag, chunk_definition, unexpressed_genes), 
-          title = str_c("linear models (", .tag, ")"))}
-    }
-  }
-
-
-  ## ---- linear regression finalization ----
-
-  ## Build matrices using expression term p-values and slopes:
-
-  if (.pred) {
-    for (.tag in linreg_models[, tag]) {
-      message(.tag)
-      # Former cache: file.path(linreg_filepath, paste0("23Q2_default_CvE_linreg_matrix_", .tag, ".rds"))
-      linreg_array <- build_lm_matrix(
-        rownames = expression_genes, 
-        colnames = chronos_genes, 
-        files_needed = chunk_definition[set == "default", name], 
-        filepath = file.path(linreg_filepath, .tag))
-      
-      list(linreg_matrix = linreg_array, ref = CvE_PCC) %>% 
-        evaluation_routine(
-          instructions = list(list(mat = "linreg_matrix", ref = "ref")) %>% 
-            setNames(str_c("23Q2", "_default_CvE_linreg_", .tag)))
-    }}
-
-
-  ## ---- linear regression computation random subsets ----
-
-  if (FALSE) {
-    for (.ss in names(cl_subsets$random)) {
-      message(.ss)
-      .fpath <- file.path(linreg_filepath, 
-                          str_c("random_cl_subsets_", "eff1_exp2.lineage"), .n)
-      dir.create(.fpath, recursive = TRUE, showWarnings = FALSE)
-      
-      for (n_jobs in 1) {
-        job({
-          .shuffled_chunks <- chunk_definition[set == "default"][sample(1:.N)]
-          for (.cn in .shuffled_chunks[, name]) {
-            message(.cn)
-            instruction_file <- file.path(
-              lm_instructions_fpath, 
-              str_c("random_cl_subsets_", "eff1_exp2.lineage"), .ss, 
-              str_c("lm_cache_instructions_", "eff1_exp2.lineage", "_", .ss, "_", 
-                    .cn, ".rds"))
-            
-            target_file <- file.path(.fpath, str_c(.cn, ".rds"))
-            
-            if (!file.exists(target_file)) {
-              work_on_cache_file(instruction_file = instruction_file, 
-                                 target_file = target_file)
-            }
-          }
-          job::export("none")}, 
-          packages = c("data.table", "progress", "job", "tidyverse"), 
-          import = c(.fpath, lm_instructions_fpath, .ss, 
-                     expand_grid_dt, 
-                     generate_model_data, 
-                     get_lm_predictor_pval, 
-                     get_lm_slope, 
-                     work_on_cache_file, 
-                     linreg_models, cl_subsets, 
-                     covariates, chronos_complete, gene_expression_complete, 
-                     .tag, chunk_definition, unexpressed_genes), 
-          title = str_c("random subset linear models (", "eff1_exp2.lineage", ")"))}
-    }}
-
-  linreg_models[, .(tag, cache_files = sapply(
-    tag, \(.tag) {length(list.files(file.path(linreg_filepath, .tag)))}))]
+  evaluation_routine(
+    list(linreg_matrix = linreg_array, ref = CvE_PCC),
+    instructions = list(list(mat = "linreg_matrix", ref = "ref")) %>%
+      setNames(str_c("23Q2", "_default_CvE_linreg_", .tag)))
 }
+
 ```
 
 ## Random cell line subsampling linear regression (alternative workflow)
 
-```{r, eval=FALSE}
-.tag <- linreg_models[2, tag]
 
-.fpath <- file.path(cache, 
-                    str_c("23Q2", "_random_subsets_linear_regression_", .tag))
-dir.create(.fpath, recursive = TRUE, showWarnings = FALSE)
-
-# Start jobs
-
-for (i in 1) {
-  job ({
-    .reordered_chunks <- chunk_definition[set == "default"][sample(1:.N)]
-    .genes_to_skip <- genes_excluded_from_lm
-    .formula_to_use <- linreg_models[tag == .tag, formula]
-    for (.n in .reordered_chunks[, name]) {
-      .fname <- str_c("lm_cache_")}})}
-
-##### ----
-
-lm_random_subsets <- data.table(tag = "eff1_exp2.lineage", 
-                                subset = names(cl_subsets$random))
-lm_random_subsets[, complete := sapply(
-  names(cl_subsets$random), 
-  \(.ss) {length(list.files(file.path(
-    cache2, 
-    "linear_regression_random_subsets_eff1_exp2.lineage_z_score_th_1", 
-    str_c(.ss, "_z_score_th_1")))) == 480})]
-
-tag <- "eff1_exp2.lineage"
-
-for (.ss in names(cl_subsets$random)) {
-  message(.ss)
-  
-  # Using the PCC matrix to only compute pairs above z-score 1:
-  
-  .pcc_m <- readRDS(file.path(cache2, "random_subsets", "PCC", 
-                              str_c("23Q2_CvE_PCC_", .ss, ".rds")))
-  start_linreg_job(
-    .jd = generate_jobdata(
-      .chunk_definition = chunk_definition[set == "full"][sample(1:.N)], 
-      .cl_set = cl_subsets$random[[.ss]], .tag = tag), 
-    .tag = tag, 
-    .coords_to_compute = .pcc_m >= (mean(.pcc_m, na.rm = TRUE) + 
-                                      sd(.pcc_m, na.rm = TRUE)), 
-    .fpath = file.path(
-      cache2, 
-      "linear_regression_random_subsets_eff1_exp2.lineage_z_score_th_1",  
-      str_c(.ss, "_z_score_th_1")))
-  
-  Sys.sleep(1)
-}
-```
 
 # Collect predictions, prepare figure generation
 
@@ -2954,13 +2591,15 @@ if (FALSE) {
                     "correlation_matrix.rds"),
     PCA_BaCoN = file.path(large_cache, "23Q2_whitening",
                           "23Q2_default_CvE_PCC_BaCoN_0.05_whitening_PCA",
-                          "bacon_matrix.rds"),
-    linreg_mlog10_pval = file.path(linreg_filepath,
-                                   "23Q2_default_CvE_linreg_matrix_eff1_exp2.lineage.rds")
+                          "bacon_matrix.rds")
+    # linreg_mlog10_pval = file.path(linreg_filepath,
+    #                                "23Q2_default_CvE_linreg_matrix_eff1_exp2.lineage.rds")
   )
 
   EV1 <- cbind(template,
-               sapply(EV1, \(.n) {as.vector(readRDS(.n))}, simplify = FALSE) %>% setDT)
+               sapply(EV1, \(.n) {as.vector(readRDS(.n))}, simplify = FALSE) %>% setDT,
+               linreg_mlog10_pval = as.vector(
+                 lm_matrix_lineage_complete[expression_genes,chronos_genes]))
 
   message("PCC...")
   EV1 <- EV1[order(PCC, decreasing = TRUE)]
@@ -3629,10 +3268,13 @@ CuvE_PCC <- .pcc_bacon$correlation_matrix
 for (.m in methods_whiten) {
   message(.m)
   
-  .pcc_bacon <- BaCoN_pipeline(
-    expression_matrix = t(whitening::whiten(t(gene_expression), method = .m)), 
-    effect_matrix = t(whitening::whiten(t(chronos_uncorrected), method = .m)), 
-    cache_path = file.path(.fpath, str_c("23Q2", "_default_CuvE_PCC_BaCoN_0.05_whitening_", .m)))
+  .prediction <- BufferingPrediction(gene_expression, chronos_uncorrected) |>
+    whiten_input(method = .m) |>
+    correlate() |>
+    BaCoN()
+
+  .pcc_bacon <- list(correlation_matrix = correlations(.prediction),
+                     bacon_matrix = bacon_scores(.prediction))
   if (.pred) {
     
     evaluation_routine(
@@ -3647,9 +3289,19 @@ for (.m in methods_whiten) {
 for (.m in combat_methods) {
   message(.m)
 
-  .pcc_bacon <- BaCoN_pipeline(expression_matrix = combat_correction(gene_expression, .m), 
-                               effect_matrix = combat_correction(chronos_uncorrected, .m), 
-                               cache_path = file.path(.fpath, str_c("23Q2", "_default_CuvE_PCC_BaCoN_0.05_ComBat_", .m)))
+  .prediction <- BufferingPrediction(gene_expression, chronos_uncorrected,
+                                     cell_line_metadata = covariates,
+                                     gene_metadata = gene_database) |>
+    combat(method = .m, axis = if (.m %in% c("lineage", "growthpattern")) {
+      "cell_lines"
+    } else {
+      "genes"
+    }) |>
+    correlate() |>
+    BaCoN()
+
+  .pcc_bacon <- list(correlation_matrix = correlations(.prediction),
+                     bacon_matrix = bacon_scores(.prediction))
   
   if (.pred) {
     evaluation_routine(
@@ -4988,13 +4640,13 @@ fig5_data$linreg_top_preds <- prepare_predictions_for_plotting(
   results$IDs_23Q2$benchmarking[12], results$all_predictions_23Q2, 5000)$predictions
 
 # Former cache: file.path(cache_filepath, "23Q2_default_CvE_linreg_matrix_eff1_exp2.lineage.rds")
-lm_matrix_lineage_complete <- build_lm_matrix(
-  rownames = colnames(gene_expression_complete), 
-  colnames = colnames(chronos_complete), 
-  files_needed = chunk_definition[, name], 
-  filepath = file.path(
-    large_cache_filepath, 
-    str_c("23Q2", "_linear_regression_new_and_clean"), "eff1_exp2.lineage"))
+# lm_matrix_lineage_complete <- build_lm_matrix(
+#   rownames = colnames(gene_expression_complete),
+#   colnames = colnames(chronos_complete),
+#   files_needed = chunk_definition[, name],
+#   filepath = file.path(
+#     large_cache_filepath,
+#     str_c("23Q2", "_linear_regression_new_and_clean"), "eff1_exp2.lineage"))
 
 fig5_data$linreg_all_scores <- lm_matrix_lineage_complete %>% 
   melt_array_to_dt("expression_gene", "effect_gene", "mlog10_pval")
